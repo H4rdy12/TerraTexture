@@ -1,0 +1,64 @@
+# Checks TerraTexture.opentopography against OpenTopography's *live*
+# catalog, so new datasets, product variants or file formats that the
+# module doesn't handle are caught soon after they're published.
+#
+# Not part of the required `checks` workflow: it depends on a third-party
+# service being up, and a full read pass takes ~30-60 minutes. It runs
+# weekly and on demand; the Markdown report lands in the job summary and
+# the JSON report is uploaded as an artifact.
+#
+# Read modes (see scripts/check_opentopography_coverage.py):
+#   none   -- structure pass only (~1 min)
+#   sample -- + a stratified read sample, every format x kind (default)
+#   all    -- + read every product in the catalog
+name: opentopography-coverage
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"   # Mondays 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      read:
+        description: "Read mode"
+        type: choice
+        options: [sample, none, all]
+        default: sample
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      READ_MODE: ${{ inputs.read || 'sample' }}
+      TERRATEXTURE_CACHE_DIR: ""   # always check the live catalog
+      PYTHONUNBUFFERED: "1"        # stream per-product progress into the log
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --extra raster
+
+      - name: Check coverage
+        run: >
+          uv run python scripts/check_opentopography_coverage.py
+          --read "$READ_MODE" --workers 8
+          --report-json coverage.json --report-md coverage.md
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f coverage.md ]; then cat coverage.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opentopography-coverage
+          path: |
+            coverage.json
+            coverage.md
+          if-no-files-found: ignore
