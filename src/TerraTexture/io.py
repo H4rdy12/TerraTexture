@@ -560,7 +560,11 @@ def _read_window_to_memory(
 
     fill_value = nodata if nodata is not None else 0
     try:
-        data = src.read(window=window, boundless=True, fill_value=fill_value)
+        # masked=True so the source's own nodata mask decides validity,
+        # even when ``nodata`` (e.g. NaN) differs from its declared value.
+        data = src.read(
+            window=window, boundless=True, masked=True, fill_value=fill_value,
+        ).filled(fill_value)
     except RasterioError as exc:
         raise DEMReadError(
             f"Windowed read of {src.name} failed: {exc}"
@@ -862,6 +866,15 @@ def load_dem_mosaic(
             ]
 
         nodata = aligned[0].nodata
+        # Float tiles merge with NaN as the nodata value. A declared
+        # sentinel equal to float32's minimum (-3.4028234663852886e+38,
+        # common in lidar exports) fails rasterio.merge's "safely
+        # representable" check, and the merge then silently returned
+        # all zeros. Each tile's own nodata mask still decides which
+        # pixels are valid.
+        merge_nodata = nodata
+        if np.issubdtype(np.dtype(aligned[0].dtypes[0]), np.floating):
+            merge_nodata = np.nan
 
         merge_bounds = None
         if bounds is not None:
@@ -887,7 +900,7 @@ def load_dem_mosaic(
             # tile's window concurrently and hand merge() RAM-resident
             # copies instead.
             prefetch = _in_gdal_s3_env(
-                lambda pair: _read_window_to_memory(pair[0], pair[1], nodata)
+                lambda pair: _read_window_to_memory(pair[0], pair[1], merge_nodata)
             )
             windows = [
                 window_from_bounds(*merge_bounds, transform=src.transform)
@@ -899,7 +912,7 @@ def load_dem_mosaic(
 
         try:
             mosaic, transform = rio_merge(
-                merge_sources, bounds=merge_bounds, nodata=nodata
+                merge_sources, bounds=merge_bounds, nodata=merge_nodata
             )
         except (RasterioError, ValueError) as exc:
             raise DEMReadError(

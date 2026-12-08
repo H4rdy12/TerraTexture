@@ -459,6 +459,28 @@ def test_mosaic_single_tile_clipped_to_bounds(
     np.testing.assert_allclose(dem, 2.0)
 
 
+@pytest.mark.parametrize("bounds", [None, (2.0, 2.0, 8.0, 8.0)])
+def test_mosaic_float32_min_nodata(tmp_path: Path, bounds: tuple[float, ...] | None) -> None:
+    """
+    Regression: float32-min nodata (common in lidar) no longer zeroes the mosaic.
+
+    rasterio.merge rejected -3.4028234663852886e+38 as "not safely
+    representable" in float32 and returned all zeros.
+    """
+    sentinel = -3.4028234663852886e38
+    dem = np.arange(100, dtype=np.float32).reshape(10, 10) + 100.0
+    dem[0, 0] = sentinel
+    path = tmp_path / "lidar_dem.tif"
+    _write_geotiff(path, dem, nodata=sentinel)
+
+    out, *_ = load_dem_mosaic([path], bounds=bounds, bounds_crs=_TEST_CRS)
+
+    valid = out[np.isfinite(out)]
+    assert valid.min() >= 100.0 and valid.max() <= 199.0
+    if bounds is None:
+        assert np.isnan(out[0, 0]) and np.isfinite(out).sum() == 99
+
+
 def test_mosaic_accepts_archives_and_paths(
     tmp_path: Path, adjacent_tiles: tuple[Path, Path],
 ) -> None:
