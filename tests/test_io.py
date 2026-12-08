@@ -435,6 +435,30 @@ def test_mosaic_clipped_to_bounds(adjacent_tiles: tuple[Path, Path]) -> None:
     np.testing.assert_allclose(dem[:, 2:], 2.0)
 
 
+def test_mosaic_single_tile(adjacent_tiles: tuple[Path, Path]) -> None:
+    """One tile goes through the same path: nodata -> NaN, CRS kept."""
+    dem, cellsize, transform, crs = load_dem_mosaic([adjacent_tiles[0]])
+
+    assert dem.shape == (10, 10)
+    assert cellsize == 1.0
+    assert str(crs).upper() == _TEST_CRS
+    assert np.all(np.isnan(dem[:2, :2]))
+    np.testing.assert_allclose(dem[5:, :], 1.0)
+
+
+def test_mosaic_single_tile_clipped_to_bounds(
+    adjacent_tiles: tuple[Path, Path],
+) -> None:
+    """Regression: an AOI inside one tile no longer needs a second tile."""
+    dem, _, transform, _ = load_dem_mosaic(
+        [adjacent_tiles[1]], bounds=(12.0, 2.0, 15.0, 8.0), bounds_crs=_TEST_CRS,
+    )
+
+    assert dem.shape == (6, 3)
+    assert transform.c == pytest.approx(12.0)
+    np.testing.assert_allclose(dem, 2.0)
+
+
 def test_mosaic_accepts_archives_and_paths(
     tmp_path: Path, adjacent_tiles: tuple[Path, Path],
 ) -> None:
@@ -482,10 +506,10 @@ def test_mosaic_rejects_single_pathlib_path(tmp_path: Path) -> None:
         load_dem_mosaic(tmp_path / "tile_dem.tif")
 
 
-def test_mosaic_needs_two_paths(adjacent_tiles: tuple[Path, Path]) -> None:
-    """A one-element list raises ValueError."""
-    with pytest.raises(ValueError, match="at least two"):
-        load_dem_mosaic([adjacent_tiles[0]])
+def test_mosaic_rejects_empty_list() -> None:
+    """An empty list raises ValueError."""
+    with pytest.raises(ValueError, match="at least one"):
+        load_dem_mosaic([])
 
 
 @pytest.mark.parametrize(

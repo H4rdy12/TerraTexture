@@ -18,7 +18,7 @@ Supported inputs:
 Public API:
 
 - :func:`load_dem` -- load one DEM, a mosaic, or the synthetic demo DEM.
-- :func:`load_dem_mosaic` -- merge two or more tiles, optionally clipped
+- :func:`load_dem_mosaic` -- merge one or more tiles, optionally clipped
   to an area of interest, with concurrent tile opens and window reads.
 - :class:`DEMReadError` -- raised when a raster cannot be opened, read,
   reprojected or merged.
@@ -742,11 +742,14 @@ def load_dem_mosaic(
     prefer_s3: bool = True,
 ) -> tuple[npt.NDArray[np.float32], float, Affine, CRSLike | None]:
     """
-    Merge two or more DEM tiles into a single seamless array.
+    Merge one or more DEM tiles into a single seamless array.
 
     Typical use is stitching neighbouring ArcticDEM / REMA mosaic tiles.
     Any mix of plain rasters, remote COGs and ``.tar.gz`` / ``.tgz``
-    archives is accepted.
+    archives is accepted. A single tile is fine too: it goes through the
+    same clip / reproject / nodata handling, which makes this the one
+    loader to call when the number of tiles an AOI touches isn't known
+    in advance (e.g. a small AOI inside one tile of a tiled product).
 
     Processing steps::
 
@@ -766,7 +769,7 @@ def load_dem_mosaic(
     deliberately left sequential.
 
     Args:
-        paths (Sequence[RasterPath]): Two or more tile paths, URLs or
+        paths (Sequence[RasterPath]): One or more tile paths, URLs or
             archives. Order matters: where tiles overlap, the earliest
             valid pixel wins.
         target_crs (CRSLike | None): CRS to merge into. Defaults to the
@@ -796,7 +799,7 @@ def load_dem_mosaic(
     Raises:
         TypeError: If ``paths`` is a single string / path rather than a
             sequence of them.
-        ValueError: If fewer than two paths are given, ``bounds`` is
+        ValueError: If ``paths`` is empty, ``bounds`` is
             malformed or cannot be reprojected, ``bounds`` is used with
             tiles that have no CRS, or an archive contains no TIFF.
         DEMReadError: If any tile cannot be opened, reprojected or read,
@@ -828,8 +831,8 @@ def load_dem_mosaic(
             f"path {paths!r}; use load_dem() for one tile"
         )
     paths = list(paths)
-    if len(paths) < 2:
-        raise ValueError("load_dem_mosaic needs at least two tile paths")
+    if not paths:
+        raise ValueError("load_dem_mosaic needs at least one tile path")
     if bounds is not None:
         bounds = _validate_bounds(bounds)
 
@@ -968,7 +971,7 @@ def load_dem(
     Dispatch depends on ``path``:
 
     - A single path, URL or ``.tar.gz`` / ``.tgz`` archive: read band 1.
-    - A list or tuple of two or more paths: merged via
+    - A list or tuple of one or more paths: merged via
       :func:`load_dem_mosaic`. Its transform and CRS are dropped here for
       signature compatibility; call :func:`load_dem_mosaic` directly if
       you need them.
@@ -991,8 +994,8 @@ def load_dem(
             CRS units (10.0 for the synthetic DEM).
 
     Raises:
-        ValueError: If ``shape`` is invalid, a mosaic has fewer than two
-            paths, or an archive contains no TIFF.
+        ValueError: If ``shape`` is invalid, a mosaic list is empty, or
+            an archive contains no TIFF.
         DEMReadError: If the raster, archive or mosaic cannot be read.
 
     Examples:
