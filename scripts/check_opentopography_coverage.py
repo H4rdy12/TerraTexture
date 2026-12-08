@@ -33,6 +33,8 @@ Two passes:
                "silent zeros" failure mode), or heights outside
                -12 km .. +9 km.
    - fail    -- an exception.
+   - known-defect -- dataset listed in KNOWN_DEFECTS (broken source data,
+               verified by hand); reported, not counted as a failure.
 
    ``sample`` reads a stratified sample (every format x kind combination,
    ``--sample-size`` each, fixed seed) -- minutes. ``all`` reads every
@@ -93,7 +95,20 @@ KNOWN_ASSET_ROLES = {"data", "metadata"}
 PLAUSIBLE_METRES = (-12_000.0, 9_000.0)
 _METRES_PER = {"metre": 1.0, "US survey foot": 1200 / 3937, "foot": 0.3048}
 
-SEVERITIES = ("error", "warning", "info")
+SEVERITIES = ("error", "known-defect", "warning", "info")
+
+# Problems in OpenTopography's own data that no reader can fix, verified
+# by hand. They are reported as "known-defect" (not "error") so the weekly
+# run stays green for things we can't act on -- but stays loud if one of
+# them changes or a new one appears. Re-check them now and then; delete an
+# entry once OpenTopography fixes it.
+KNOWN_DEFECTS: dict[str, str] = {
+    "NV10_Matsubara": (
+        "Rasters (.prj) and tile bboxes say UTM zone 12 (-112.8 lon, Utah) but the footprint, "
+        "dataset name and values (~1206 m playa) put the survey in UTM zone 11 (-118.8 lon, "
+        "Black Rock Desert, NV). Georeferencing is wrong in the source data. Checked 2026-12."
+    ),
+}
 
 
 @dataclass
@@ -170,6 +185,8 @@ def check_structure(
         name = ot._dataset_name(url)
 
         def add(severity: str, check: str, detail: str, product: str | None = None) -> None:
+            if severity == "error" and name in KNOWN_DEFECTS:
+                severity, detail = "known-defect", f"{detail} -- {KNOWN_DEFECTS[name]}"
             problems.append(Issue(severity, check, name, product, detail))
 
         try:
@@ -228,6 +245,9 @@ def check_structure(
                 add("warning", "tiles-without-bbox", f"{missing_bbox} of {len(data)} tiles", code)
             if product.footprint is None:
                 add("warning", "no-footprint", "item has no Polygon/MultiPolygon geometry", code)
+            elif data and not any(a.get("bbox") and product.intersects(a["bbox"]) for a in data):
+                # fetch_dem would refuse every AOI that has data.
+                add("error", "footprint-misses-tiles", "no tile bbox intersects the footprint", code)
 
             found.append(ProductInfo(
                 dataset=dataset.name, code=code, title=product.title, kind=product.kind,
@@ -254,13 +274,36 @@ def check_structure(
 # Pass 2: reads
 # ---------------------------------------------------------------------------
 
-def candidate_aois(info: ProductInfo, limit: int = 3) -> list[tuple[float, float, float, float]]:
+def _inside_footprint(product: Any, x: float, y: float) -> bool:
     """
-    Pick small AOIs on tiles, inside the product's surveyed footprint.
+    Whether a point lies on the product's footprint (or bbox, if none).
 
-    Tiles are sampled evenly through the item (not just the first few),
-    and each AOI is a box around the tile's centre sized to a few hundred
-    pixels for typical resolutions.
+    Args:
+        product (Any): An OTProduct.
+        x (float): Longitude.
+        y (float): Latitude.
+
+    Returns:
+        bool: ``True`` if a tiny box around the point intersects it.
+    """
+    eps = 1e-7
+    return product.intersects((x - eps, y - eps, x + eps, y + eps))
+
+
+def candidate_aois(info: ProductInfo, limit: int = 5) -> list[tuple[float, float, float, float]]:
+    """
+    Pick small AOIs centred on points inside the product's surveyed footprint.
+
+    Tiles are sampled evenly through the item (not just the first few).
+    Within each tile a 5 x 5 grid of points is tried, and the first one on
+    the footprint becomes an AOI centre -- so shrinking the AOI (for very
+    high-resolution products) keeps it on the survey. Thin or irregular
+    footprints (river corridors, flight lines) rarely contain a tile's
+    exact centre, hence the grid. Up to two tile-based AOIs are followed
+    by points taken from the footprint itself (vertices pulled 20%
+    towards the polygon's mean), which reach sparse surveys whose tiles
+    are mostly empty. If nothing else works, a 15 x 15 grid over the
+    product bbox is tried.
 
     Args:
         info (ProductInfo): Product from the structure pass.
@@ -269,24 +312,56 @@ def candidate_aois(info: ProductInfo, limit: int = 3) -> list[tuple[float, float
     Returns:
         list: Lon/lat boxes, best first (may be empty).
     """
-    bboxes = info.tile_bboxes or [list(info.product.bbox)]
+    def box_around(x: float, y: float, w: float, s: float, e: float, n: float) -> tuple[float, ...]:
+        half = min(max(0.0025, 0.01 * (e - w)), (e - w) / 2, (n - s) / 2)
+        return (x - half, y - half, x + half, y + half)
+
+    def grid(w: float, s: float, e: float, n: float, k: int) -> list[tuple[float, float]]:
+        # Centre first, then the rest of the grid.
+        points = [(w + (e - w) * (i + 0.5) / k, s + (n - s) * (j + 0.5) / k) for i in range(k) for j in range(k)]
+        return [((w + e) / 2, (s + n) / 2)] + points
+
+    found: list[tuple[float, ...]] = []
+    bboxes = info.tile_bboxes or []
     step = max(1, len(bboxes) // 25)
-    found: list[tuple[float, float, float, float]] = []
     for bbox in bboxes[::step]:
         w, s, e, n = ot._as_bbox(bbox)
-        half = min(max(0.0025, 0.01 * (e - w)), (e - w) / 2, (n - s) / 2)
-        cx, cy = (w + e) / 2, (s + n) / 2
-        box = (cx - half, cy - half, cx + half, cy + half)
-        if info.product.intersects(box):
-            found.append(box)
-        if len(found) >= limit:
+        for x, y in grid(w, s, e, n, 5):
+            if _inside_footprint(info.product, x, y):
+                found.append(box_around(x, y, w, s, e, n))
+                break
+        if len(found) >= 2:
             break
+
+    polygons = ot._footprint_polygons(info.product.footprint) or []
+    vertices = [v for polygon in polygons for v in polygon[0]]
+    if vertices:
+        mx = sum(v[0] for v in vertices) / len(vertices)
+        my = sum(v[1] for v in vertices) / len(vertices)
+        w, s, e, n = info.product.bbox
+        for vx, vy in vertices[:: max(1, len(vertices) // 12)]:
+            x, y = vx + 0.2 * (mx - vx), vy + 0.2 * (my - vy)
+            if _inside_footprint(info.product, x, y):
+                found.append(box_around(x, y, x - 0.05, y - 0.05, x + 0.05, y + 0.05))
+            if len(found) >= limit:
+                return found
+    if not found:
+        w, s, e, n = info.product.bbox
+        for x, y in grid(w, s, e, n, 15):
+            if _inside_footprint(info.product, x, y):
+                found.append(box_around(x, y, w, s, e, n))
+                if len(found) >= limit:
+                    break
     return found
 
 
 def read_one(info: ProductInfo, max_pixels: int) -> ReadResult:
     """
     Read one product at up to three in-footprint AOIs.
+
+    An all-NaN or all-identical read (open ocean is legitimately all 0;
+    a white orthophoto patch all 255) moves on to the next AOI; the
+    product is only "empty" or "suspect" if no AOI gives varied values.
 
     Args:
         info (ProductInfo): Product to read.
@@ -296,12 +371,16 @@ def read_one(info: ProductInfo, max_pixels: int) -> ReadResult:
         ReadResult: The outcome.
     """
     result = ReadResult(info.dataset, info.code, info.kind, info.file_format, status="fail")
+    if info.dataset in KNOWN_DEFECTS:
+        result.status, result.detail = "known-defect", KNOWN_DEFECTS[info.dataset]
+        return result
     aois = candidate_aois(info)
     if not aois:
-        result.status, result.detail = "empty", "no tile centre lies inside the footprint"
+        result.status, result.detail = "empty", "no point of any tile lies inside the footprint"
         return result
 
     start = time.time()
+    outcomes: list[str] = []
     for aoi in aois:
         try:
             for _ in range(4):  # very high-res products: shrink the AOI until it fits
@@ -328,27 +407,26 @@ def read_one(info: ProductInfo, max_pixels: int) -> ReadResult:
         result.shape = list(dem.dem.shape)
         result.read_method = dem.read_method
         result.horizontal_units, result.vertical_units = dem.horizontal_units, dem.vertical_units
+        result.seconds = round(time.time() - start, 1)
         if not valid.size:
-            result.status, result.detail = "empty", "all NaN"
+            outcomes.append("all NaN")
             continue
-        result.detail = ""
         low, high = float(valid.min()), float(valid.max())
         result.value_range = [round(low, 3), round(high, 3)]
-        result.seconds = round(time.time() - start, 1)
         if valid.size > 1 and low == high:
-            result.status, result.detail = "suspect", f"every valid pixel is {low}"
-        elif info.kind in ot.ELEVATION_KINDS and dem.vertical_units in _METRES_PER:
+            outcomes.append(f"every valid pixel is {low}")
+            continue
+        if info.kind in ot.ELEVATION_KINDS and dem.vertical_units in _METRES_PER:
             factor = _METRES_PER[dem.vertical_units]
             if low * factor < PLAUSIBLE_METRES[0] or high * factor > PLAUSIBLE_METRES[1]:
                 result.status, result.detail = "suspect", f"heights {low}..{high} {dem.vertical_units}"
-            else:
-                result.status = "pass"
-        else:
-            result.status = "pass"
+                return result
+        result.status, result.detail = "pass", ""
         return result
 
-    result.seconds = round(time.time() - start, 1)
-    result.detail = f"all {len(aois)} in-footprint AOIs were all-NaN"
+    constant = [o for o in outcomes if o.startswith("every")]
+    result.status = "suspect" if constant else "empty"
+    result.detail = f"all {len(aois)} in-footprint AOIs: " + "; ".join(outcomes)
     return result
 
 
@@ -415,8 +493,8 @@ def markdown_report(
         "",
         "## Structure",
         "",
-        f"errors: **{by_severity['error']}**, warnings: **{by_severity['warning']}**, "
-        f"info: **{by_severity['info']}**",
+        f"errors: **{by_severity['error']}**, known catalog defects: **{by_severity['known-defect']}**, "
+        f"warnings: **{by_severity['warning']}**, info: **{by_severity['info']}**",
         "",
     ]
     if issues:
@@ -437,10 +515,11 @@ def markdown_report(
             "## Reads",
             "",
             f"pass: **{outcome['pass']}**, empty: **{outcome['empty']}**, "
-            f"suspect: **{outcome['suspect']}**, fail: **{outcome['fail']}** (of {len(reads)})",
+            f"suspect: **{outcome['suspect']}**, fail: **{outcome['fail']}**, "
+            f"known catalog defect: **{outcome['known-defect']}** (of {len(reads)})",
             "",
-            "| Format | pass | empty | suspect | fail |", "|---|---|---|---|---|",
-            *[f"| {fmt} | {c['pass']} | {c['empty']} | {c['suspect']} | {c['fail']} |"
+            "| Format | pass | empty | suspect | fail | known defect |", "|---|---|---|---|---|---|",
+            *[f"| {fmt} | {c['pass']} | {c['empty']} | {c['suspect']} | {c['fail']} | {c['known-defect']} |"
               for fmt, c in sorted(by_format.items())],
             "",
         ]
