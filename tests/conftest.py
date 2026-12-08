@@ -1,5 +1,13 @@
+import json
+from pathlib import Path
+from typing import Any
+
 import numpy as np
 import pytest
+
+# Real OpenTopography catalog responses (tile lists trimmed, footprints
+# kept as published); see tests/test_opentopography.py.
+_OT_RECORDED = Path(__file__).parent / "data" / "opentopography" / "recorded_responses.json"
 
 
 @pytest.fixture
@@ -31,3 +39,70 @@ def dome_dem():
 @pytest.fixture
 def flat_dem():
     return np.full((50, 50), 100.0), 1.0
+
+
+class RecordedCatalog:
+    """
+    Stand-in for ``opentopography._http_get_json`` serving recorded JSON.
+
+    Attributes:
+        docs (dict[str, dict[str, Any]]): URL -> document. Tests may add
+            or replace entries.
+        calls (list[str]): Every URL requested, in order.
+    """
+
+    def __init__(self, docs: dict[str, dict[str, Any]]) -> None:
+        """
+        Create the router.
+
+        Args:
+            docs (dict[str, dict[str, Any]]): URL -> document.
+        """
+        self.docs = docs
+        self.calls: list[str] = []
+
+    def __call__(self, url: str) -> dict[str, Any]:
+        """
+        Serve one document, or raise as a missing URL would.
+
+        Args:
+            url (str): Requested URL.
+
+        Returns:
+            dict[str, Any]: A deep copy of the recorded document.
+
+        Raises:
+            STACError: HTTP 404 for unrecorded URLs.
+        """
+        from TerraTexture.sources import STACError
+
+        self.calls.append(url)
+        if url not in self.docs:
+            raise STACError(f"GET {url} returned HTTP 404 Not Found", url=url, status_code=404)
+        return json.loads(json.dumps(self.docs[url]))
+
+
+@pytest.fixture
+def catalog(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RecordedCatalog:
+    """
+    Route OpenTopography catalog requests to recorded responses.
+
+    Also points the disk cache at a per-test directory and clears the
+    in-memory cache, so tests never share state or touch the network.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): pytest's monkeypatch fixture.
+        tmp_path (Path): Per-test directory used as the disk cache.
+
+    Returns:
+        RecordedCatalog: The router (inspect ``calls``, edit ``docs``).
+    """
+    pytest.importorskip("requests")
+    from TerraTexture import opentopography as ot
+
+    router = RecordedCatalog(json.loads(_OT_RECORDED.read_text()))
+    monkeypatch.setattr(ot, "_http_get_json", router)
+    monkeypatch.setenv("TERRATEXTURE_CACHE_DIR", str(tmp_path / "cache"))
+    ot._memory_cache.clear()
+    yield router
+    ot._memory_cache.clear()

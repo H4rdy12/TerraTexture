@@ -29,7 +29,6 @@ Examples:
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import time
@@ -58,7 +57,6 @@ from TerraTexture.sources import STACError  # noqa: E402
 # Constants
 # ---------------------------------------------------------------------------
 
-_RECORDED = Path(__file__).parent / "data" / "opentopography" / "recorded_responses.json"
 _STAC = "https://portal.opentopography.org/stac/"
 _MONTEREY = (-121.8, 36.5, -121.6, 36.7)
 
@@ -69,67 +67,8 @@ _AZ12_IN_GAP = (-112.3861, 36.1552, -112.3841, 36.1572)
 
 
 # ---------------------------------------------------------------------------
-# Fixtures
+# Helpers (the ``catalog`` fixture lives in conftest.py)
 # ---------------------------------------------------------------------------
-
-class RecordedCatalog:
-    """
-    Stand-in for ``_http_get_json`` that serves recorded documents.
-
-    Attributes:
-        docs (dict[str, dict[str, Any]]): URL -> document. Tests may add
-            or replace entries.
-        calls (list[str]): Every URL requested, in order.
-    """
-
-    def __init__(self, docs: dict[str, dict[str, Any]]) -> None:
-        """
-        Create the router.
-
-        Args:
-            docs (dict[str, dict[str, Any]]): URL -> document.
-        """
-        self.docs = docs
-        self.calls: list[str] = []
-
-    def __call__(self, url: str) -> dict[str, Any]:
-        """
-        Serve one document, or raise as a missing URL would.
-
-        Args:
-            url (str): Requested URL.
-
-        Returns:
-            dict[str, Any]: A deep copy of the recorded document.
-
-        Raises:
-            STACError: HTTP 404 for unrecorded URLs.
-        """
-        self.calls.append(url)
-        if url not in self.docs:
-            raise STACError(f"GET {url} returned HTTP 404 Not Found", url=url, status_code=404)
-        return json.loads(json.dumps(self.docs[url]))
-
-
-@pytest.fixture
-def catalog(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RecordedCatalog:
-    """
-    Route catalog requests to recorded responses, with a private cache.
-
-    Args:
-        monkeypatch (pytest.MonkeyPatch): pytest's monkeypatch fixture.
-        tmp_path (Path): Per-test directory used as the disk cache.
-
-    Returns:
-        RecordedCatalog: The router (inspect ``calls``, edit ``docs``).
-    """
-    router = RecordedCatalog(json.loads(_RECORDED.read_text()))
-    monkeypatch.setattr(ot, "_http_get_json", router)
-    monkeypatch.setenv("TERRATEXTURE_CACHE_DIR", str(tmp_path / "cache"))
-    ot._memory_cache.clear()
-    yield router
-    ot._memory_cache.clear()
-
 
 def _product(code: str, kind: str, dataset: str = "X") -> OTProduct:
     """
@@ -154,7 +93,7 @@ def _product(code: str, kind: str, dataset: str = "X") -> OTProduct:
 # list_datasets
 # ---------------------------------------------------------------------------
 
-def test_list_datasets_parses_recorded_catalog(catalog: RecordedCatalog) -> None:
+def test_list_datasets_parses_recorded_catalog(catalog: Any) -> None:
     """Every recorded collection parses, sorted by name, with its metadata."""
     datasets = list_datasets()
 
@@ -170,14 +109,14 @@ def test_list_datasets_parses_recorded_catalog(catalog: RecordedCatalog) -> None
     assert srtm.product_urls == (f"{_STAC}items/SRTM_GL1_srtm.json",)
 
 
-def test_list_datasets_filters_by_aoi(catalog: RecordedCatalog) -> None:
+def test_list_datasets_filters_by_aoi(catalog: Any) -> None:
     """Only datasets whose extent covers the AOI come back."""
     names = [d.name for d in list_datasets(aoi=_MONTEREY)]
 
     assert names == ["GEBCOIceTopo", "SRTM_GL1"]
 
 
-def test_list_datasets_aoi_in_projected_crs(catalog: RecordedCatalog) -> None:
+def test_list_datasets_aoi_in_projected_crs(catalog: Any) -> None:
     """An AOI in another CRS is reprojected before filtering."""
     pytest.importorskip("rasterio")
     # Monterey in UTM 10N.
@@ -187,7 +126,7 @@ def test_list_datasets_aoi_in_projected_crs(catalog: RecordedCatalog) -> None:
 
 
 def test_list_datasets_skips_broken_collection(
-    catalog: RecordedCatalog, caplog: pytest.LogCaptureFixture,
+    catalog: Any, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A collection that 404s or lacks an extent is skipped with a warning."""
     root = catalog.docs[ot.CATALOG_URL]
@@ -205,14 +144,14 @@ def test_list_datasets_skips_broken_collection(
     assert "no usable extent" in caplog.text
 
 
-def test_list_datasets_rejects_bad_aoi(catalog: RecordedCatalog) -> None:
+def test_list_datasets_rejects_bad_aoi(catalog: Any) -> None:
     """A malformed AOI fails before any request."""
     with pytest.raises(ValueError, match="aoi"):
         list_datasets(aoi=(1, 1, 0, 0))
     assert catalog.calls == []
 
 
-def test_empty_root_catalog_raises(catalog: RecordedCatalog) -> None:
+def test_empty_root_catalog_raises(catalog: Any) -> None:
     """A root with no child links is an error, not an empty list."""
     catalog.docs[ot.CATALOG_URL] = {"links": []}
 
@@ -226,7 +165,7 @@ def test_empty_root_catalog_raises(catalog: RecordedCatalog) -> None:
 
 @pytest.mark.parametrize("name", ["SRTM_GL1", "srtm_gl1", "SRTM GL1", "srtm-gl1"])
 def test_get_dataset_by_name_fetches_only_what_it_needs(
-    catalog: RecordedCatalog, name: str,
+    catalog: Any, name: str,
 ) -> None:
     """A name lookup needs the root and that one collection, nothing else."""
     dataset = get_dataset(name)
@@ -240,12 +179,12 @@ def test_get_dataset_by_name_fetches_only_what_it_needs(
     "Shuttle Radar Topography Mission (SRTM GL1) Global 30m",
     f"{_STAC}SRTM_GL1_collection.json",
 ])
-def test_get_dataset_by_id_title_or_url(catalog: RecordedCatalog, key: str) -> None:
+def test_get_dataset_by_id_title_or_url(catalog: Any, key: str) -> None:
     """OpenTopography ids, exact titles and URLs all resolve."""
     assert get_dataset(key).name == "SRTM_GL1"
 
 
-def test_get_dataset_passes_dataset_through(catalog: RecordedCatalog) -> None:
+def test_get_dataset_passes_dataset_through(catalog: Any) -> None:
     """An OTDataset is returned unchanged without requests."""
     dataset = get_dataset("SRTM_GL1")
     catalog.calls.clear()
@@ -254,13 +193,13 @@ def test_get_dataset_passes_dataset_through(catalog: RecordedCatalog) -> None:
     assert catalog.calls == []
 
 
-def test_get_dataset_unknown_suggests_close_names(catalog: RecordedCatalog) -> None:
+def test_get_dataset_unknown_suggests_close_names(catalog: Any) -> None:
     """An unknown name lists likely candidates."""
     with pytest.raises(ValueError, match="Did you mean: .*SRTM_GL1"):
         get_dataset("SRTM")
 
 
-def test_get_dataset_unknown_without_suggestions(catalog: RecordedCatalog) -> None:
+def test_get_dataset_unknown_without_suggestions(catalog: Any) -> None:
     """With nothing close, the message still points at list_datasets()."""
     with pytest.raises(ValueError, match=r"No OpenTopography dataset matches 'zzzz'\. See list_datasets\(\) for all 5"):
         get_dataset("zzzz")
@@ -270,7 +209,7 @@ def test_get_dataset_unknown_without_suggestions(catalog: RecordedCatalog) -> No
 # list_products
 # ---------------------------------------------------------------------------
 
-def test_list_products_classifies_every_sonoma_variant(catalog: RecordedCatalog) -> None:
+def test_list_products_classifies_every_sonoma_variant(catalog: Any) -> None:
     """Codes, kinds, formats and tile counts come out right for all 8 variants."""
     products = {p.code: p for p in list_products("SONOMA_LIDAR")}
 
@@ -287,7 +226,7 @@ def test_list_products_classifies_every_sonoma_variant(catalog: RecordedCatalog)
     assert products["be"].footprint["type"] == "MultiPolygon"
 
 
-def test_list_products_single_product_without_code(catalog: RecordedCatalog) -> None:
+def test_list_products_single_product_without_code(catalog: Any) -> None:
     """GEBCO's item is named after the dataset; its title gives the kind."""
     (product,) = list_products("GEBCOIceTopo")
 
@@ -296,7 +235,7 @@ def test_list_products_single_product_without_code(catalog: RecordedCatalog) -> 
     assert product.file_format == "geotiff"
 
 
-def test_list_products_global_dataset(catalog: RecordedCatalog) -> None:
+def test_list_products_global_dataset(catalog: Any) -> None:
     """SRTM's one product is a DEM with its footprint and VRT."""
     (product,) = list_products("SRTM_GL1")
 
@@ -305,7 +244,7 @@ def test_list_products_global_dataset(catalog: RecordedCatalog) -> None:
     assert product.n_tiles == 4
 
 
-def test_list_products_dataset_without_items(catalog: RecordedCatalog) -> None:
+def test_list_products_dataset_without_items(catalog: Any) -> None:
     """A collection with no item links is reported clearly."""
     url = f"{_STAC}SRTM_GL1_collection.json"
     catalog.docs[url]["links"] = [link for link in catalog.docs[url]["links"] if link["rel"] != "item"]
@@ -318,7 +257,7 @@ def test_list_products_dataset_without_items(catalog: RecordedCatalog) -> None:
 # select_product
 # ---------------------------------------------------------------------------
 
-def test_select_auto_prefers_bare_earth(catalog: RecordedCatalog) -> None:
+def test_select_auto_prefers_bare_earth(catalog: Any) -> None:
     """With be, hb and hh available, auto picks be."""
     assert select_product(list_products("SONOMA_LIDAR")).code == "be"
     assert select_product(list_products("AK05_Pavlis")).code == "be"
@@ -378,7 +317,7 @@ def test_classify(code: str, title: str, expected: str) -> None:
     assert _classify(code, title) == expected
 
 
-def test_product_intersects_uses_real_footprint(catalog: RecordedCatalog) -> None:
+def test_product_intersects_uses_real_footprint(catalog: Any) -> None:
     """A box inside the bbox but in an unsurveyed gap is not covered."""
     be = select_product(list_products("AZ12_USFS"), "be")
 
@@ -446,7 +385,7 @@ def test_epsg_hint_absent() -> None:
 # Caching
 # ---------------------------------------------------------------------------
 
-def test_disk_cache_serves_later_sessions(catalog: RecordedCatalog) -> None:
+def test_disk_cache_serves_later_sessions(catalog: Any) -> None:
     """After one fetch, a new session (empty memory cache) needs no requests."""
     list_products("SRTM_GL1")
     ot._memory_cache.clear()
@@ -457,7 +396,7 @@ def test_disk_cache_serves_later_sessions(catalog: RecordedCatalog) -> None:
     assert catalog.calls == []
 
 
-def test_refresh_bypasses_cache(catalog: RecordedCatalog) -> None:
+def test_refresh_bypasses_cache(catalog: Any) -> None:
     """refresh=True re-fetches everything it touches."""
     get_dataset("SRTM_GL1")
     catalog.calls.clear()
@@ -467,7 +406,7 @@ def test_refresh_bypasses_cache(catalog: RecordedCatalog) -> None:
     assert catalog.calls == [ot.CATALOG_URL, f"{_STAC}SRTM_GL1_collection.json"]
 
 
-def test_expired_cache_is_refetched(catalog: RecordedCatalog) -> None:
+def test_expired_cache_is_refetched(catalog: Any) -> None:
     """Files older than the TTL are ignored."""
     get_dataset("SRTM_GL1")
     ot._memory_cache.clear()
@@ -481,7 +420,7 @@ def test_expired_cache_is_refetched(catalog: RecordedCatalog) -> None:
     assert len(catalog.calls) == 2
 
 
-def test_corrupt_cache_file_is_ignored(catalog: RecordedCatalog) -> None:
+def test_corrupt_cache_file_is_ignored(catalog: Any) -> None:
     """A truncated cache file is re-fetched, not an error."""
     get_dataset("SRTM_GL1")
     ot._memory_cache.clear()
@@ -492,7 +431,7 @@ def test_corrupt_cache_file_is_ignored(catalog: RecordedCatalog) -> None:
 
 
 def test_empty_cache_env_disables_disk_cache(
-    catalog: RecordedCatalog, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    catalog: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     """TERRATEXTURE_CACHE_DIR='' keeps everything in memory only."""
     monkeypatch.setenv("TERRATEXTURE_CACHE_DIR", "")
@@ -501,7 +440,7 @@ def test_empty_cache_env_disables_disk_cache(
     assert not (tmp_path / "cache").exists()
 
 
-def test_clear_cache(catalog: RecordedCatalog) -> None:
+def test_clear_cache(catalog: Any) -> None:
     """clear_cache() empties memory and disk."""
     get_dataset("SRTM_GL1")
     ot.clear_cache()
@@ -511,7 +450,7 @@ def test_clear_cache(catalog: RecordedCatalog) -> None:
 
 
 def test_unwritable_cache_dir_still_works(
-    catalog: RecordedCatalog, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    catalog: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     """If the cache can't be written, requests still succeed."""
     blocker = tmp_path / "file"

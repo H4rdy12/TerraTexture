@@ -1012,3 +1012,424 @@ def select_product(products: Sequence[OTProduct], product: str = "auto") -> OTPr
         f"Dataset {dataset!r} has no product {product!r}. "
         f"Available: {_describe_products(products)}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Fetching
+# ---------------------------------------------------------------------------
+
+# Refuse windowed reads larger than this many pixels by default
+# (400 MB of float32) -- a whole-world AOI on a 30 m product is ~10^12.
+DEFAULT_MAX_PIXELS = 100_000_000
+
+# Float rasters here mark nodata with float32's most negative value, and
+# a VRT's declared nodata can differ from its tiles' in the last digits
+# (-3.4028235e+38 vs -3.40282346638529e+38), so exact-equality masking
+# misses them. Anything this large in magnitude is not an elevation.
+_SENTINEL_ABS = 1e30
+
+# Metres per degree of longitude at the equator (WGS84, rounded).
+_METRES_PER_DEGREE = 111_320.0
+
+# GDAL settings for reading OpenTopography's public HTTPS bucket: never
+# list directories (items hold up to ~26k tiles), merge range requests,
+# and retry transient failures.
+_GDAL_ENV = {
+    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+    "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES",
+    "GDAL_HTTP_MAX_RETRY": "3",
+    "GDAL_HTTP_RETRY_DELAY": "1",
+}
+
+
+@dataclass
+class OTDem:
+    """
+    A DEM read from OpenTopography, with the metadata needed to use it.
+
+    Unpacks like the other loaders, so it drops into existing code::
+
+        dem, cellsize, transform, crs = fetch_dem(...)
+
+    Attributes:
+        dem (np.ndarray): 2-D ``float32`` values, nodata as ``NaN``, in
+            :attr:`vertical_units` (never converted).
+        cellsize (float): Pixel width in :attr:`horizontal_units`.
+        transform (Affine): Affine transform of :attr:`dem`.
+        crs (CRS): CRS of :attr:`dem`.
+        horizontal_units (str): ``"metre"``, ``"US survey foot"``,
+            ``"foot"``, ``"degree"`` or whatever the CRS declares.
+        vertical_units (str): Units of the values in :attr:`dem`.
+        vertical_units_inferred (bool): ``True`` when the raster doesn't
+            declare its vertical units (true of every product checked so
+            far) and :attr:`vertical_units` is a best guess: the
+            horizontal unit for projected CRSs, metres for lon/lat.
+        cellsize_m (float | None): Pixel width in metres (east-west, at
+            the AOI's centre latitude for lon/lat data). Use this, not
+            :attr:`cellsize`, for slope / curvature on lon/lat products.
+        dataset (OTDataset): Where the data came from -- see its
+            ``license``, ``citation`` and ``doi``.
+        product (OTProduct): Which variant was read.
+        read_method (str): ``"vrt"`` (windowed read of the product VRT),
+            ``"tiles"`` (VRT failed; tiles merged instead) or
+            ``"esri-grid"`` (grids merged one by one).
+    """
+
+    dem: Any
+    cellsize: float
+    transform: Any
+    crs: Any
+    horizontal_units: str
+    vertical_units: str
+    vertical_units_inferred: bool
+    cellsize_m: float | None
+    dataset: OTDataset
+    product: OTProduct
+    read_method: str
+
+    def __iter__(self) -> Any:
+        """
+        Iterate as ``(dem, cellsize, transform, crs)``.
+
+        Returns:
+            Iterator: Over the four values the other loaders return.
+        """
+        return iter((self.dem, self.cellsize, self.transform, self.crs))
+
+
+def _intersecting_tiles(item: dict[str, Any], aoi: BBox) -> list[str]:
+    """
+    Return openable paths of the item's tiles that touch ``aoi``.
+
+    Tiles without a bbox can't be ruled out and are kept.
+
+    Args:
+        item (dict[str, Any]): STAC Item.
+        aoi (BBox): Lon/lat box.
+
+    Returns:
+        list[str]: Tile paths (``hdr.adf`` for ESRI grids), deduplicated,
+            in catalog order.
+    """
+    tiles: dict[str, None] = {}
+    for asset in _data_assets(item):
+        path = _tile_href(str(asset["href"]))
+        if path in tiles:
+            continue
+        bbox = asset.get("bbox")
+        try:
+            hit = bbox is None or _bbox_intersects(bbox, aoi)
+        except (TypeError, ValueError):
+            hit = True
+        if hit:
+            tiles[path] = None
+    return list(tiles)
+
+
+def _read_vrt(
+    url: str,
+    bounds: Sequence[float],
+    bounds_crs: str,
+    target_crs: Any,
+    max_pixels: int | None,
+) -> tuple[Any, Any, Any, float | None, str | None]:
+    """
+    Read the AOI window from a product's VRT mosaic.
+
+    One code path whether the AOI touches one tile or thousands: GDAL
+    resolves the VRT's sources and fetches only the blocks it needs.
+
+    Args:
+        url (str): VRT URL (or local path).
+        bounds (Sequence[float]): AOI in ``bounds_crs``.
+        bounds_crs (str): CRS of ``bounds``.
+        target_crs (Any): Reproject to this CRS first, or ``None``.
+        max_pixels (int | None): Refuse windows larger than this.
+
+    Returns:
+        tuple: ``(data, transform, crs, nodata, band_unit)``.
+
+    Raises:
+        ValueError: If the window is empty or exceeds ``max_pixels``.
+        DEMReadError: If GDAL can't open or read the VRT.
+    """
+    import math
+    from contextlib import ExitStack
+
+    import rasterio
+    from rasterio.crs import CRS
+    from rasterio.enums import Resampling
+    from rasterio.errors import CRSError, RasterioError
+    from rasterio.vrt import WarpedVRT
+    from rasterio.warp import transform_bounds
+    from rasterio.windows import Window, from_bounds
+
+    from .io import DEMReadError
+
+    try:
+        with rasterio.Env(**_GDAL_ENV), ExitStack() as stack:
+            src = stack.enter_context(rasterio.open(url))
+            if src.crs is None:
+                raise DEMReadError(f"{url} has no CRS")
+            dataset = src
+            if target_crs is not None and CRS.from_user_input(target_crs) != src.crs:
+                dataset = stack.enter_context(
+                    WarpedVRT(src, crs=target_crs, resampling=Resampling.bilinear)
+                )
+
+            left, bottom, right, top = transform_bounds(bounds_crs, dataset.crs, *bounds, densify_pts=21)
+            window = from_bounds(left, bottom, right, top, transform=dataset.transform)
+            col0 = max(0, math.floor(window.col_off))
+            row0 = max(0, math.floor(window.row_off))
+            col1 = min(dataset.width, math.ceil(window.col_off + window.width))
+            row1 = min(dataset.height, math.ceil(window.row_off + window.height))
+            if col1 <= col0 or row1 <= row0:
+                raise ValueError(f"bounds {tuple(bounds)} do not overlap {url}")
+
+            pixels = (col1 - col0) * (row1 - row0)
+            if max_pixels is not None and pixels > max_pixels:
+                raise ValueError(
+                    f"The AOI is {row1 - row0:,} x {col1 - col0:,} = {pixels:,} pixels at native "
+                    f"resolution, more than max_pixels={max_pixels:,}. Use a smaller AOI or "
+                    "raise max_pixels."
+                )
+            window = Window(col0, row0, col1 - col0, row1 - row0)
+            data = dataset.read(1, window=window)
+            band_unit = src.units[0] if src.units else None
+            return data, dataset.window_transform(window), dataset.crs, dataset.nodata, band_unit
+    except (RasterioError, CRSError) as exc:
+        raise DEMReadError(f"Could not read {url}: {exc}") from exc
+
+
+def _mask_invalid(dem: Any, nodata: float | None) -> Any:
+    """
+    Return ``dem`` as ``float32`` with nodata and sentinels set to NaN.
+
+    Args:
+        dem (np.ndarray): Raw values.
+        nodata (float | None): Declared nodata value.
+
+    Returns:
+        np.ndarray: Cleaned ``float32`` copy.
+    """
+    import numpy as np
+
+    out = np.array(dem, dtype=np.float32, copy=True)
+    with np.errstate(invalid="ignore"):
+        bad = ~np.isfinite(out) | (np.abs(out) >= _SENTINEL_ABS)
+        if nodata is not None and np.isfinite(nodata):
+            bad |= np.isclose(out, np.float32(nodata), rtol=1e-6, atol=0.0)
+    out[bad] = np.nan
+    return out
+
+
+def _normalise_unit(name: str) -> str:
+    """
+    Map GDAL/PROJ unit spellings onto a few canonical names.
+
+    Args:
+        name (str): e.g. ``"Foot_US"``, ``"US survey foot"``, ``"metre"``.
+
+    Returns:
+        str: ``"metre"``, ``"US survey foot"``, ``"foot"``, ``"degree"``,
+            or ``name`` unchanged if unrecognised.
+    """
+    words = name.lower().replace("_", " ").split()
+    if "survey" in words or "us" in words:
+        return "US survey foot"
+    if any(word.startswith(("foot", "feet", "ft")) for word in words):
+        return "foot"
+    if any(word.startswith(("metre", "meter")) for word in words) or words == ["m"]:
+        return "metre"
+    if any(word.startswith("deg") for word in words):
+        return "degree"
+    return name
+
+
+def _horizontal_units(crs: Any, latitude: float) -> tuple[str, float | None]:
+    """
+    Return the CRS's linear unit and metres per unit.
+
+    Args:
+        crs (Any): A rasterio CRS, a CRS string, or ``None``.
+        latitude (float): Latitude for converting degrees to metres.
+
+    Returns:
+        tuple[str, float | None]: ``(unit, metres_per_unit)``; the factor
+            is ``None`` when unknown.
+    """
+    import math
+
+    from rasterio.crs import CRS
+    from rasterio.errors import CRSError
+
+    if crs is None:
+        return "unknown", None
+    crs = CRS.from_user_input(crs)
+    if crs.is_geographic:
+        return "degree", _METRES_PER_DEGREE * math.cos(math.radians(latitude))
+    try:
+        name, factor = crs.linear_units_factor
+        return _normalise_unit(name), float(factor)
+    except CRSError:
+        return _normalise_unit(crs.linear_units or "unknown"), None
+
+
+def _vertical_units(band_unit: str | None, horizontal: str) -> tuple[str, bool]:
+    """
+    Return ``(vertical_units, inferred)`` for a raster.
+
+    Args:
+        band_unit (str | None): The band's declared unit, if any.
+        horizontal (str): Normalised horizontal unit.
+
+    Returns:
+        tuple[str, bool]: The declared unit (``inferred=False``), else
+            the horizontal unit for projected data or metres for lon/lat
+            (``inferred=True``).
+    """
+    if band_unit:
+        return _normalise_unit(band_unit), False
+    if horizontal in ("degree", "unknown"):
+        return "metre", True
+    return horizontal, True
+
+
+def fetch_dem(
+    dataset: str | OTDataset,
+    bounds: Sequence[float],
+    product: str = "auto",
+    bounds_crs: str = "EPSG:4326",
+    target_crs: Any = None,
+    max_pixels: int | None = DEFAULT_MAX_PIXELS,
+    refresh: bool = False,
+) -> OTDem:
+    """
+    Read an AOI from any OpenTopography dataset and product variant.
+
+    Steps::
+
+        dataset -> product ("auto" = best elevation product)
+          -> AOI inside the dataset extent and the product's footprint?
+          -> intersecting tiles (each tile's lon/lat bbox)
+          -> GeoTIFF:   windowed read of the product VRT
+                        (falls back to merging the tiles if the VRT fails)
+             ESRI grid: open each grid's hdr.adf and merge
+          -> nodata / float sentinels -> NaN, units declared
+
+    ESRI-grid products are read correctly but slowly (tens of seconds
+    even for small AOIs): the format isn't cloud-optimised, and the
+    published VRTs for these products reference their grids through a
+    ``*.adf`` wildcard that GDAL can't expand over HTTP.
+
+    Args:
+        dataset (str | OTDataset): Anything :func:`get_dataset` accepts.
+        bounds (Sequence[float]): ``(min_x, min_y, max_x, max_y)`` in
+            ``bounds_crs``.
+        product (str): ``"auto"``, or a code / kind / title for
+            :func:`select_product` (see :func:`list_products`). Non-
+            elevation products (intensity, imagery) can be read too.
+        bounds_crs (str): CRS of ``bounds``.
+        target_crs (Any): Reproject to this CRS; ``None`` keeps the
+            product's native CRS.
+        max_pixels (int | None): Refuse AOIs larger than this many pixels
+            at native resolution (checked on the VRT path, before
+            reading). ``None`` disables the check.
+        refresh (bool): Bypass the catalog cache.
+
+    Returns:
+        OTDem: Data plus units, provenance and read method.
+
+    Raises:
+        ValueError: If arguments are invalid, the dataset or product
+            can't be found, the AOI is outside the dataset extent or the
+            product's footprint, no tile intersects it, or it exceeds
+            ``max_pixels``.
+        STACError: If a catalog request fails.
+        TerraTexture.io.DEMReadError: If the rasters can't be read.
+    """
+    from .io import DEMReadError, load_dem_mosaic
+
+    box = _validate_bbox(bounds, name="bounds")
+    _sources._validate_positive("max_pixels", max_pixels)
+    aoi = _validate_bbox(_reproject_bbox_to_4326(box, bounds_crs), name="bounds (in EPSG:4326)")
+
+    ds = get_dataset(dataset, refresh)
+    if not _bbox_intersects(ds.bbox, aoi):
+        raise ValueError(
+            f"bounds {aoi} (lon/lat) are outside dataset {ds.name!r}, which covers {ds.bbox}. "
+            "list_datasets(aoi=...) shows what covers an area."
+        )
+    chosen = select_product(list_products(ds, refresh), product)
+    if not chosen.intersects(aoi):
+        raise ValueError(
+            f"bounds {aoi} (lon/lat) are inside the extent of {ds.name} but outside the surveyed "
+            f"footprint of {ds.name}/{chosen.code}. Check OTProduct.footprint for coverage."
+        )
+    if not chosen.is_elevation:
+        logger.warning(
+            "%s/%s is not an elevation product (kind: %s); its values are not heights.",
+            ds.name, chosen.code, chosen.kind,
+        )
+
+    tiles = _intersecting_tiles(_get_json(chosen.url, refresh), aoi)
+    if not tiles:
+        raise ValueError(f"No tiles of {ds.name}/{chosen.code} intersect bounds {aoi} (lon/lat).")
+
+    nodata: float | None = None
+    band_unit: str | None = None
+    if chosen.file_format == "esri-grid":
+        logger.warning(
+            "%s/%s is stored as ESRI grids, which are slow to read remotely; "
+            "loading %d grid(s) may take a minute or more.", ds.name, chosen.code, len(tiles),
+        )
+        dem, _, transform, crs = load_dem_mosaic(
+            tiles, target_crs=target_crs, bounds=box, bounds_crs=bounds_crs, prefer_s3=False,
+        )
+        method = "esri-grid"
+    else:
+        try:
+            if chosen.vrt_url is None:
+                raise DEMReadError(f"{ds.name}/{chosen.code} publishes no VRT")
+            dem, transform, crs, nodata, band_unit = _read_vrt(
+                chosen.vrt_url, box, bounds_crs, target_crs, max_pixels,
+            )
+            method = "vrt"
+        except DEMReadError as exc:
+            logger.warning("Falling back to merging %d tile(s) directly: %s", len(tiles), exc)
+            dem, _, transform, crs = load_dem_mosaic(
+                tiles, target_crs=target_crs, bounds=box, bounds_crs=bounds_crs, prefer_s3=False,
+            )
+            method = "tiles"
+
+    import numpy as np
+
+    dem = _mask_invalid(dem, nodata)
+    if np.isnan(dem).all():
+        logger.warning(
+            "No valid values for %s/%s in bounds %s; the AOI may fall in a data gap.",
+            ds.name, chosen.code, aoi,
+        )
+
+    cellsize = abs(float(transform.a))
+    horizontal, metres_per_unit = _horizontal_units(crs, (aoi[1] + aoi[3]) / 2)
+    vertical, inferred = _vertical_units(band_unit, horizontal)
+    if inferred and vertical != "metre":
+        logger.warning(
+            "%s/%s doesn't declare vertical units; assuming %s to match its CRS. "
+            "Check the dataset's metadata (%s).",
+            ds.name, chosen.code, vertical, ds.landing_page or ds.url,
+        )
+    return OTDem(
+        dem=dem,
+        cellsize=cellsize,
+        transform=transform,
+        crs=crs,
+        horizontal_units=horizontal,
+        vertical_units=vertical,
+        vertical_units_inferred=inferred,
+        cellsize_m=cellsize * metres_per_unit if metres_per_unit else None,
+        dataset=ds,
+        product=chosen,
+        read_method=method,
+    )
