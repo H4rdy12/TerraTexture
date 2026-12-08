@@ -62,7 +62,8 @@ uv run flake8 src tests examples
   and `clippy` with warnings denied. Run `cargo fmt` before committing
   rather than hand-formatting — chain/signature wrapping rules are
   stricter than they look and easy to get wrong by eye.
-- Keep new geospatial-heavy modules (`io.py`, `basemap.py`, `sources.py`)
+- Keep new geospatial-heavy modules (`io.py`, `basemap.py`, `sources.py`,
+  `opentopography.py`)
   separate from dependency-free ones (`derivatives.py`, `blend.py`,
   `stretch.py`) — the zero-dependency core is a deliberate design
   constraint, not an accident. If your change would add a new hard

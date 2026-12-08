@@ -76,11 +76,10 @@ touch a module that needs them.
 ### Open-data DEM sources (+ rasterio, requests)
 
 - `sources` -- dynamic STAC APIs (PGC): `stac_search`,
-  `arcticdem_mosaic`, `rema_mosaic`
-- `sources` -- static / search-less STAC catalogs (OpenTopography or any
-  catalog by URL): `list_stac_collections`, `stac_collection_items`,
-  `opentopography_mosaic`
-- `sources` -- `make_demo_geotiff` for quick synthetic test data
+  `arcticdem_mosaic`, `rema_mosaic`; `make_demo_geotiff` for quick
+  synthetic test data
+- `opentopography` -- every OpenTopography dataset and product variant:
+  `list_datasets`, `list_products`, `fetch_dem`
 
 ### Basemaps and overlays (+ contextily)
 
@@ -106,6 +105,7 @@ if TYPE_CHECKING:  # Real imports for IDEs / type checkers only.
         cli,
         derivatives,
         io,
+        opentopography,
         overlay,
         plotting,
         sources,
@@ -125,6 +125,7 @@ __all__ = [
     "cli",
     "derivatives",
     "io",
+    "opentopography",
     "overlay",
     "plotting",
     "sources",
