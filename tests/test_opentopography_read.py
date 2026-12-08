@@ -509,3 +509,45 @@ def test_esri_grid_product_merges_hdr_adf_paths(
     assert captured["kwargs"]["bounds"] == box and captured["kwargs"]["prefer_s3"] is False
     assert "stored as ESRI grids" in caplog.text
     assert result.horizontal_units == "US survey foot"
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def test_cli_list_and_products(catalog: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    """`ot list --aoi` and `ot products` print datasets and variants."""
+    from TerraTexture.cli import main
+
+    main(["ot", "list", "--aoi", "-121.8", "36.5", "-121.6", "36.7"])
+    listing = capsys.readouterr().out
+    main(["opentopography", "products", "SONOMA_LIDAR"])
+    products = capsys.readouterr().out
+
+    assert "SRTM_GL1" in listing and "AK05_Pavlis" not in listing
+    assert "hb       dtm" in products and "(not elevation)" in products
+
+
+def test_cli_fetch_writes_tagged_geotiff(catalog: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """`ot fetch` writes the DEM with provenance and unit tags."""
+    from TerraTexture.cli import main
+
+    _add_product(catalog, tmp_path, crs="EPSG:2871")
+    out = tmp_path / "out.tif"
+    main(["ot", "fetch", "LOCAL", "6500020", "2000020", "6500080", "2000080",
+          "--bbox-crs", "EPSG:2871", "--out", str(out)])
+
+    with rasterio.open(out) as src:
+        data, tags = src.read(1), src.tags()
+    assert data.shape == (6, 6) and np.all(data == 100.0)
+    assert tags["OT_DATASET"] == "LOCAL" and tags["OT_PRODUCT"] == "be"
+    assert tags["VERTICAL_UNITS"] == "US survey foot" and tags["VERTICAL_UNITS_INFERRED"] == "True"
+    assert "elevations in US survey foot (inferred)" in capsys.readouterr().out
+
+
+def test_cli_reports_errors_without_traceback(catalog: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    """Expected failures print one line and exit 2."""
+    from TerraTexture.cli import main
+
+    assert main(["ot", "products", "NOPE_NOT_REAL"]) == 2
+    assert capsys.readouterr().err.startswith("error: No OpenTopography dataset matches")

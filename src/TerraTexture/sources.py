@@ -1,47 +1,31 @@
 """
-Open-data DEM sources: a generic STAC query engine plus product wrappers.
+Open-data DEM sources: a STAC search engine plus PGC product wrappers.
 
 Finds and loads real elevation data for an area of interest (AOI) from
-public, unauthenticated STAC catalogs. There is no signup, no API key and
-no locally installed catalog software. Two providers are wired up:
+public, unauthenticated STAC APIs. There is no signup, no API key and no
+locally installed catalog software.
 
 - **PGC** (Polar Geospatial Center): ArcticDEM (the Arctic, including
   Greenland) and REMA (Antarctica) mosaics, served by a dynamic STAC API
-  at https://stac.pgc.umn.edu/api/v1.
-- **OpenTopography**: a large, heterogeneous raster DEM catalog (global
-  products such as SRTM, COP30 and NASADEM alongside many regional
-  lidar-derived DEMs), served as a static STAC catalog at
-  https://portal.opentopography.org/stac/raster_catalog.json.
+  at https://stac.pgc.umn.edu/api/v1. :func:`stac_search` posts a bbox
+  query and follows the paginated results; :func:`arcticdem_mosaic` and
+  :func:`rema_mosaic` wrap it for the two products.
+- **OpenTopography** lives in :mod:`TerraTexture.opentopography`. Its
+  catalog is static (no search, no paging) and organised by dataset ->
+  product variant -> tiles, which needs its own logic rather than a
+  generic STAC engine.
+
+This module also holds the shared HTTP plumbing (:class:`STACError`,
+retrying session, JSON requests) and bbox helpers that
+:mod:`TerraTexture.opentopography` reuses.
 
 This replaces an earlier version that queried a private, locally
 installed catalog (DEMSquad_STAC) through a hardcoded filesystem path.
 
-Two STAC access patterns, two engines:
-
-    Dynamic STAC API (PGC)            Static catalog (OpenTopography)
-    ----------------------            -------------------------------
-    POST /search {bbox, collections}  root catalog.json
-      -> server filters by bbox         -> child links (one per dataset)
-      -> paginated FeatureCollection    -> collection.json -> "items" link
-                                          -> paginated items, bbox
-                                             re-filtered client-side
-    engine: stac_search()             engines: list_stac_collections()
-                                               stac_collection_items()
-
-:func:`stac_collection_items` passes ``bbox`` to the server as a
-best-effort hint but always re-filters by bbox intersection client-side,
-so it is correct whether or not the server honours the parameter.
-
-Provider-specific knowledge (base URLs, PGC's collection naming, which
-asset key holds the DEM) lives only in the thin wrappers:
-:func:`arcticdem_mosaic`, :func:`rema_mosaic`,
-:func:`opentopography_dem_urls` and :func:`opentopography_mosaic`. Point
-either engine at any other public STAC endpoint and it works the same way.
-
-The DEM assets on both catalogs are plain HTTPS Cloud Optimized GeoTIFFs
-(not ``.tar.gz`` archives), so returned URLs go straight to
-:func:`TerraTexture.io.load_dem_mosaic`. GDAL reads remote COGs directly,
-so there is no download or extraction step.
+PGC's DEM assets are plain HTTPS Cloud Optimized GeoTIFFs (not
+``.tar.gz`` archives), so returned URLs go straight to
+:func:`TerraTexture.io.load_dem_mosaic`. GDAL reads remote COGs
+directly, so there is no download or extraction step.
 
 Error handling:
     Every HTTP failure -- connection errors, timeouts, non-2xx responses,
@@ -64,12 +48,11 @@ Examples:
             bounds=(-51.3, 69.1, -50.9, 69.3),
         )
 
-    Browse OpenTopography, then load one collection for an AOI::
+    OpenTopography (see :mod:`TerraTexture.opentopography`)::
 
-        collections = list_stac_collections(OT_STAC_ROOT)
-        print([c["id"] for c in collections][:10])
-        dem, cellsize, transform, crs = opentopography_mosaic(
-            collections[0]["id"], bounds=(-3.25, 54.42, -3.10, 54.53),
+        from TerraTexture import opentopography as ot
+        dem, cellsize, transform, crs = ot.fetch_dem(
+            "SRTM_GL1", (-121.8, 36.5, -121.6, 36.7),
         )
 """
 
@@ -108,7 +91,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 PGC_STAC_API = "https://stac.pgc.umn.edu/api/v1"
-OT_STAC_ROOT = "https://portal.opentopography.org/stac/raster_catalog.json"
 
 # Current mosaic product version per PGC's published collections, e.g.
 # "arcticdem-mosaics-v4.1-32m". Override with `version=` on the product
@@ -129,9 +111,6 @@ _MAX_PAGES = 1000
 
 # Transient HTTP statuses worth retrying (rate limit + server errors).
 _RETRY_STATUSES = (429, 500, 502, 503, 504)
-
-# Error messages list every collection ID only when there are this few.
-_MAX_LISTED_COLLECTIONS = 20
 
 _session: requests.Session | None = None
 
@@ -181,9 +160,9 @@ def _get_session() -> requests.Session:
     Return the shared ``requests.Session`` used by every call here.
 
     A shared session pools connections, so repeated calls to the same
-    host (e.g. :func:`opentopography_dem_urls` does catalog -> collection
-    -> items) reuse one TCP/TLS connection instead of opening a new one
-    each time. It also retries HTTP 429 / 5xx responses and connection
+    host (e.g. paging through PGC search results, or OpenTopography's
+    catalog -> collection -> item fetches) reuse one TCP/TLS connection
+    instead of opening a new one each time. It also retries HTTP 429 / 5xx responses and connection
     failures up to 3 times with exponential backoff (0.5 s, 1 s, 2 s),
     honouring any ``Retry-After`` header. POST is retried too: STAC
     ``/search`` is read-only, so repeating it is safe.
@@ -625,267 +604,6 @@ def stac_search(
 
 
 # ---------------------------------------------------------------------------
-# Engine 2: static / search-less STAC catalogs
-# ---------------------------------------------------------------------------
-
-def list_stac_collections(
-    catalog_url: str,
-    timeout: float = 30,
-) -> list[dict[str, str | None]]:
-    """
-    List the child collections of a STAC Catalog.
-
-    This is the "ask the user which collection" step for catalogs like
-    OpenTopography's, which host many heterogeneous datasets rather than
-    a handful of well-known ones. It follows ``rel="child"`` links, which
-    every STAC Catalog exposes whether or not it supports search.
-
-    Args:
-        catalog_url (str): URL of the root Catalog, e.g.
-            :data:`OT_STAC_ROOT`.
-        timeout (float): Request timeout in seconds.
-
-    Returns:
-        list[dict[str, str | None]]: One dict per child collection:
-
-            - ``id`` (str): The link title, or the href if untitled.
-            - ``title`` (str | None): The link title.
-            - ``href`` (str): Absolute URL of the collection, ready for
-              :func:`stac_collection_items`.
-
-            Empty if the catalog has no child links (a warning is
-            logged).
-
-    Raises:
-        ValueError: If ``timeout`` is not positive.
-        STACError: If the request fails or returns invalid JSON.
-        ImportError: If ``requests`` is not installed.
-    """
-    _validate_positive("timeout", timeout)
-    catalog = _request_json("GET", catalog_url, timeout)
-
-    collections: list[dict[str, str | None]] = []
-    for link in catalog.get("links") or []:
-        if not isinstance(link, dict) or link.get("rel") != "child":
-            continue
-        if not link.get("href"):
-            logger.warning("Skipping child link without href in %s", catalog_url)
-            continue
-        href = _resolve_href(link["href"], catalog_url)
-        collections.append({
-            "id": link.get("title") or href,
-            "title": link.get("title"),
-            "href": href,
-        })
-
-    if not collections:
-        logger.warning("Catalog %s lists no child collections.", catalog_url)
-    return collections
-
-
-def describe_stac_collection(
-    collection_href: str,
-    timeout: float = 30,
-) -> dict[str, Any]:
-    """
-    Fetch one Collection's full document (id, description, extent, ...).
-
-    Use after :func:`list_stac_collections` to inspect a candidate
-    before querying its items; the child-link title alone is often not
-    very descriptive.
-
-    Args:
-        collection_href (str): URL of the Collection document.
-        timeout (float): Request timeout in seconds.
-
-    Returns:
-        dict[str, Any]: The Collection document.
-
-    Raises:
-        ValueError: If ``timeout`` is not positive.
-        STACError: If the request fails or returns invalid JSON.
-        ImportError: If ``requests`` is not installed.
-    """
-    _validate_positive("timeout", timeout)
-    return _request_json("GET", collection_href, timeout)
-
-
-def _resolve_collection_doc(
-    collection: str | dict[str, Any],
-    timeout: float,
-) -> tuple[dict[str, Any], str]:
-    """
-    Turn any accepted ``collection`` argument into ``(document, base_url)``.
-
-    Args:
-        collection (str | dict[str, Any]): A collection URL, a summary
-            dict from :func:`list_stac_collections`, or a full Collection
-            document.
-        timeout (float): Request timeout in seconds.
-
-    Returns:
-        tuple[dict[str, Any], str]: The Collection document and the URL
-            to resolve its relative links against.
-
-    Raises:
-        TypeError: If ``collection`` is neither a string nor a dict.
-        ValueError: If a dict has neither ``links`` nor ``href``, or a
-            full document has no usable base URL for relative links.
-        STACError: If fetching the document fails.
-    """
-    if isinstance(collection, str):
-        return _request_json("GET", collection, timeout), collection
-
-    if not isinstance(collection, dict):
-        raise TypeError(
-            "collection must be a URL string or a dict, got "
-            f"{type(collection).__name__}"
-        )
-
-    if "links" in collection:
-        self_link = _find_link(collection, "self")
-        base_url = collection.get("href") or (
-            self_link["href"] if self_link else ""
-        )
-        return collection, base_url
-
-    href = collection.get("href")
-    if not href:
-        raise ValueError(
-            "collection dict needs an 'href' (as returned by "
-            "list_stac_collections()) or a 'links' list (a full "
-            f"Collection document); got keys {sorted(collection)}"
-        )
-    return _request_json("GET", href, timeout), href
-
-
-def stac_collection_items(
-    collection: str | dict[str, Any],
-    bbox: Sequence[float] | None = None,
-    bbox_crs: str = "EPSG:4326",
-    max_items: int | None = None,
-    page_size: int = 250,
-    timeout: float = 30,
-) -> list[dict[str, Any]]:
-    """
-    Fetch a Collection's items, filtered to a bounding box.
-
-    The engine for static or search-less catalogs; the counterpart to
-    :func:`stac_search`. ``bbox`` is sent as a best-effort ``?bbox=``
-    parameter (many "static" catalogs are served by software that
-    supports OGC API - Features' basic bbox filter on ``/items``), and
-    results are *always* re-filtered client-side by each item's own
-    ``bbox``. Correct whether or not the server applied the filter.
-
-    Args:
-        collection (str | dict[str, Any]): A Collection URL, a summary
-            dict from :func:`list_stac_collections`, or an already
-            fetched Collection document.
-        bbox (Sequence[float] | None): ``(min_x, min_y, max_x, max_y)`` in
-            ``bbox_crs``. ``None`` fetches every item -- only sensible for
-            small collections.
-        bbox_crs (str): CRS of ``bbox``; reprojected to EPSG:4326.
-        max_items (int | None): Stop after this many matching items.
-        page_size (int): Items per page, where the server pages.
-        timeout (float): Per-request timeout in seconds.
-
-    Returns:
-        list[dict[str, Any]]: Raw STAC Items intersecting ``bbox``. Items
-            without a ``bbox`` field are kept (they can't be ruled out),
-            and a warning reports how many there were.
-
-    Raises:
-        TypeError: If ``collection`` is not a string or dict.
-        ValueError: If arguments are invalid, the bbox crosses the
-            antimeridian, or the Collection has no ``items`` link.
-        STACError: If any request fails or returns invalid JSON.
-        ImportError: If ``requests`` (or, for a non-WGS84 ``bbox_crs``,
-            rasterio) is not installed.
-    """
-    _validate_positive("max_items", max_items)
-    _validate_positive("page_size", page_size)
-    _validate_positive("timeout", timeout)
-
-    bbox_4326: BBox | None = None
-    if bbox is not None:
-        _validate_bbox(bbox)
-        bbox_4326 = _validate_bbox(
-            _reproject_bbox_to_4326(bbox, bbox_crs), name="bbox (in EPSG:4326)"
-        )
-
-    collection_doc, base_url = _resolve_collection_doc(collection, timeout)
-    items_link = _find_link(collection_doc, "items")
-    if items_link is None:
-        raise ValueError(
-            f"Collection at '{base_url or '<unknown>'}' has no 'items' link."
-        )
-    url: str | None = _resolve_href(items_link["href"], base_url)
-
-    params: dict[str, Any] | None = {"limit": page_size}
-    if bbox_4326 is not None:
-        params["bbox"] = ",".join(str(v) for v in bbox_4326)
-
-    items: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    unfiltered = 0
-
-    for _ in range(_MAX_PAGES):
-        if url is None:
-            break
-        if url in seen:
-            logger.warning(
-                "Repeated 'next' link %s; stopping after %d items.",
-                url, len(items),
-            )
-            break
-        seen.add(url)
-
-        payload = _request_json("GET", url, timeout, params=params)
-        page_items = payload.get("features") or []
-
-        if bbox_4326 is not None:
-            kept = []
-            for item in page_items:
-                item_bbox = item.get("bbox")
-                if not item_bbox:
-                    unfiltered += 1
-                    kept.append(item)
-                    continue
-                try:
-                    if _bbox_intersects(item_bbox, bbox_4326):
-                        kept.append(item)
-                except (TypeError, ValueError) as exc:
-                    logger.warning(
-                        "Skipping item %s with malformed bbox: %s",
-                        item.get("id", "<unknown>"), exc,
-                    )
-            page_items = kept
-
-        items.extend(page_items)
-        if max_items is not None and len(items) >= max_items:
-            items = items[:max_items]
-            break
-
-        next_link = _find_link(payload, "next")
-        # A "next" href is normally a complete URL with its own query
-        # string, so the original params are not re-sent.
-        url = _resolve_href(next_link["href"], url) if next_link else None
-        params = None
-    else:
-        logger.warning(
-            "Hit the %d-page safety limit; returning %d items.",
-            _MAX_PAGES, len(items),
-        )
-
-    if unfiltered:
-        logger.warning(
-            "%d item(s) had no bbox and were kept without spatial "
-            "filtering.", unfiltered,
-        )
-    return items
-
-
-# ---------------------------------------------------------------------------
 # Tile loading shared by the product wrappers
 # ---------------------------------------------------------------------------
 
@@ -923,121 +641,6 @@ def _load_tiles(
     logger.info("Loading %d tile(s) from %s", len(urls), source)
     return load_dem_mosaic(
         list(urls), target_crs=target_crs, bounds=bounds, bounds_crs=bbox_crs
-    )
-
-
-# ---------------------------------------------------------------------------
-# OpenTopography wrappers
-# ---------------------------------------------------------------------------
-
-def opentopography_dem_urls(
-    collection: str,
-    bounds: Sequence[float],
-    bbox_crs: str = "EPSG:4326",
-    asset_key: str = "data",
-    catalog_url: str = OT_STAC_ROOT,
-    max_items: int | None = None,
-) -> list[str]:
-    """
-    Return DEM asset URLs from an OpenTopography collection for an AOI.
-
-    OpenTopography serves a static STAC catalog with no search endpoint.
-    Call ``list_stac_collections(OT_STAC_ROOT)`` first to see what exists
-    and pick one, then pass its ``id`` or ``href`` here.
-
-    Args:
-        collection (str): A collection ``id`` as returned by
-            :func:`list_stac_collections`, or a collection URL.
-        bounds (Sequence[float]): AOI bounds in ``bbox_crs``.
-        bbox_crs (str): CRS of ``bounds``.
-        asset_key (str): Item asset holding the DEM. ``"data"`` is a
-            common convention but varies by collection; if it's wrong,
-            the ``KeyError`` lists the real keys.
-        catalog_url (str): Root catalog URL; override only for a mirror.
-        max_items (int | None): Cap on the number of items returned.
-
-    Returns:
-        list[str]: One HTTPS URL per intersecting item (may be empty).
-
-    Raises:
-        ValueError: If no collection matches ``collection`` (the message
-            suggests close matches, or lists every ID when there are 20
-            or fewer), or the arguments are invalid.
-        KeyError: If an item has no ``asset_key`` asset.
-        STACError: If any request fails.
-        ImportError: If ``requests`` is not installed.
-    """
-    if not str(collection).startswith(("http://", "https://")):
-        available = list_stac_collections(catalog_url)
-        matches = [c for c in available if c["id"] == collection]
-        if not matches:
-            ids = [str(c["id"]) for c in available]
-            needle = str(collection).lower()
-            close = [i for i in ids if needle in i.lower()]
-            if close:
-                hint = f"Did you mean: {close[:10]}?"
-            elif len(ids) <= _MAX_LISTED_COLLECTIONS:
-                hint = f"Available: {ids}"
-            else:
-                hint = (
-                    f"{len(ids)} collections available; see "
-                    "list_stac_collections()."
-                )
-            raise ValueError(
-                f"No OpenTopography collection matches '{collection}'. {hint}"
-            )
-        collection = str(matches[0]["href"])
-
-    items = stac_collection_items(
-        collection, bbox=bounds, bbox_crs=bbox_crs, max_items=max_items
-    )
-    return [_item_asset_href(item, asset_key) for item in items]
-
-
-def opentopography_mosaic(
-    collection: str,
-    bounds: Sequence[float],
-    bbox_crs: str = "EPSG:4326",
-    asset_key: str = "data",
-    catalog_url: str = OT_STAC_ROOT,
-    target_crs: str | CRS | None = None,
-    max_items: int | None = None,
-) -> MosaicResult:
-    """
-    Fetch and merge OpenTopography DEM tiles for an AOI.
-
-    Only the part of each tile inside ``bounds`` is read, not the full
-    tile footprint.
-
-    Args:
-        collection (str): Collection ``id`` or URL; see
-            :func:`opentopography_dem_urls`.
-        bounds (Sequence[float]): AOI bounds in ``bbox_crs``.
-        bbox_crs (str): CRS of ``bounds``.
-        asset_key (str): Item asset holding the DEM.
-        catalog_url (str): Root catalog URL.
-        target_crs (str | CRS | None): CRS to merge into; ``None`` keeps
-            the first tile's CRS.
-        max_items (int | None): Cap on the number of tiles.
-
-    Returns:
-        MosaicResult: ``(dem, cellsize, transform, crs)``, as returned by
-            :func:`TerraTexture.io.load_dem_mosaic`.
-
-    Raises:
-        ValueError: If no tiles intersect ``bounds``, or arguments are
-            invalid.
-        KeyError: If an item has no ``asset_key`` asset.
-        STACError: If a STAC request fails.
-        TerraTexture.io.DEMReadError: If a tile cannot be read.
-    """
-    urls = opentopography_dem_urls(
-        collection, bounds, bbox_crs=bbox_crs, asset_key=asset_key,
-        catalog_url=catalog_url, max_items=max_items,
-    )
-    return _load_tiles(
-        urls, f"OpenTopography collection '{collection}'",
-        bounds, bbox_crs, target_crs,
     )
 
 

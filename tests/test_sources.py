@@ -14,11 +14,10 @@ Covers:
 - The dynamic-API engine (:func:`stac_search`): request body,
   GET/POST pagination (including the STAC ``merge`` flag), ``max_items``
   and the repeated-link loop guard.
-- The static-catalog engine (:func:`list_stac_collections`,
-  :func:`stac_collection_items`): relative hrefs, client-side bbox
-  filtering, 3-D bboxes, items without a bbox, and pagination.
-- Product wrappers: PGC collection naming, OpenTopography collection
-  lookup, and that the ``*_mosaic`` functions clip to ``bounds``.
+- Product wrappers: PGC collection naming, and that the ``*_mosaic``
+  functions clip to ``bounds``.
+- OpenTopography has its own module and tests
+  (``tests/test_opentopography*.py``).
 - Error handling: every documented ``Raises`` path, including HTTP
   errors, timeouts, non-JSON bodies and bad arguments.
 
@@ -52,12 +51,8 @@ from TerraTexture.sources import (  # noqa: E402
     _item_asset_href,
     arcticdem_mosaic,
     arcticdem_mosaic_urls,
-    list_stac_collections,
     mosaic_dem_urls,
-    opentopography_dem_urls,
-    opentopography_mosaic,
     rema_mosaic_urls,
-    stac_collection_items,
     stac_search,
 )
 
@@ -256,28 +251,6 @@ def _page(
     return {"type": "FeatureCollection", "features": items, "links": links}
 
 
-def _add_static_catalog(stac: FakeSTAC, items: list[dict[str, Any]]) -> None:
-    """
-    Register a one-collection static catalog: catalog -> SRTM -> items.
-
-    Args:
-        stac (FakeSTAC): Router to register routes on.
-        items (list[dict[str, Any]]): Items in the collection.
-
-    Returns:
-        None
-    """
-    stac.add("GET", _CATALOG_URL, {"links": [
-        {"rel": "self", "href": _CATALOG_URL},
-        {"rel": "child", "href": "./srtm/collection.json", "title": "SRTM GL1"},
-        {"rel": "child", "href": "./cop30/collection.json", "title": "COP30"},
-    ]})
-    stac.add("GET", f"{_BASE}/srtm/collection.json", {"links": [
-        {"rel": "items", "href": "./items"},
-    ]})
-    stac.add("GET", f"{_BASE}/srtm/items", _page(items))
-
-
 # ---------------------------------------------------------------------------
 # stac_search (dynamic API engine)
 # ---------------------------------------------------------------------------
@@ -458,7 +431,7 @@ def test_timeout_raises_stac_error(stac: FakeSTAC) -> None:
     stac.fail("GET", _CATALOG_URL, original)
 
     with pytest.raises(STACError, match="timed out") as exc_info:
-        list_stac_collections(_CATALOG_URL, timeout=5)
+        sources._request_json("GET", _CATALOG_URL, timeout=5)
 
     assert exc_info.value.__cause__ is original
     assert exc_info.value.status_code is None
@@ -469,7 +442,7 @@ def test_connection_error_raises_stac_error(stac: FakeSTAC) -> None:
     stac.fail("GET", _CATALOG_URL, requests.ConnectionError("refused"))
 
     with pytest.raises(STACError, match="refused"):
-        list_stac_collections(_CATALOG_URL)
+        sources._request_json("GET", _CATALOG_URL, timeout=5)
 
 
 def test_non_json_body_raises_stac_error(stac: FakeSTAC) -> None:
@@ -480,7 +453,7 @@ def test_non_json_body_raises_stac_error(stac: FakeSTAC) -> None:
     )
 
     with pytest.raises(STACError, match="did not return JSON"):
-        list_stac_collections(_CATALOG_URL)
+        sources._request_json("GET", _CATALOG_URL, timeout=5)
 
 
 def test_json_that_is_not_an_object_raises_stac_error(stac: FakeSTAC) -> None:
@@ -488,7 +461,7 @@ def test_json_that_is_not_an_object_raises_stac_error(stac: FakeSTAC) -> None:
     stac.add("GET", _CATALOG_URL, [1, 2, 3])
 
     with pytest.raises(STACError, match="expected an object"):
-        list_stac_collections(_CATALOG_URL)
+        sources._request_json("GET", _CATALOG_URL, timeout=5)
 
 
 def test_stac_error_is_a_runtime_error() -> None:
@@ -560,266 +533,6 @@ def test_bbox_intersects_rejects_bad_length() -> None:
     """A bbox with neither 4 nor 6 values raises ValueError."""
     with pytest.raises(ValueError, match="bbox length"):
         _bbox_intersects((0, 0, 1), (0.0, 0.0, 1.0, 1.0))
-
-
-# ---------------------------------------------------------------------------
-# list_stac_collections / stac_collection_items (static engine)
-# ---------------------------------------------------------------------------
-
-def test_list_stac_collections_follows_child_links(stac: FakeSTAC) -> None:
-    """Child links become collections; relative hrefs are resolved."""
-    _add_static_catalog(stac, [])
-
-    collections = list_stac_collections(_CATALOG_URL)
-
-    assert [c["id"] for c in collections] == ["SRTM GL1", "COP30"]
-    assert collections[0]["href"] == f"{_BASE}/srtm/collection.json"
-    assert collections[1]["href"] == f"{_BASE}/cop30/collection.json"
-
-
-def test_list_stac_collections_untitled_child_uses_href_as_id(
-    stac: FakeSTAC,
-) -> None:
-    """A child link with no title falls back to its href as the ID."""
-    stac.add("GET", _CATALOG_URL, {"links": [
-        {"rel": "child", "href": "https://x/c.json"},
-    ]})
-
-    collections = list_stac_collections(_CATALOG_URL)
-
-    assert collections == [
-        {"id": "https://x/c.json", "title": None, "href": "https://x/c.json"}
-    ]
-
-
-def test_list_stac_collections_empty_catalog_warns(
-    stac: FakeSTAC, caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A catalog with no children returns [] and logs a warning."""
-    stac.add("GET", _CATALOG_URL, {"links": [{"rel": "self", "href": "x"}]})
-
-    with caplog.at_level(logging.WARNING, logger=sources.__name__):
-        assert list_stac_collections(_CATALOG_URL) == []
-
-    assert "no child collections" in caplog.text
-
-
-def test_stac_collection_items_filters_by_bbox_client_side(
-    stac: FakeSTAC,
-) -> None:
-    """Items outside the bbox are dropped even if the server returns them."""
-    _add_static_catalog(stac, [
-        _item("inside", "https://x/in.tif", [0, 0, 1, 1]),
-        _item("outside", "https://x/out.tif", [10, 10, 11, 11]),
-    ])
-
-    items = stac_collection_items(
-        {"href": f"{_BASE}/srtm/collection.json"}, bbox=_AOI
-    )
-
-    assert [item["id"] for item in items] == ["inside"]
-    items_call = stac.calls[-1]
-    assert items_call["params"]["bbox"] == "0.0,0.0,2.0,2.0"
-    assert items_call["params"]["limit"] == 250
-
-
-def test_stac_collection_items_keeps_items_without_bbox(
-    stac: FakeSTAC, caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Items with no bbox can't be ruled out, so they're kept and counted."""
-    _add_static_catalog(stac, [_item("no-bbox", "https://x/a.tif")])
-
-    with caplog.at_level(logging.WARNING, logger=sources.__name__):
-        items = stac_collection_items(f"{_BASE}/srtm/collection.json", bbox=_AOI)
-
-    assert [item["id"] for item in items] == ["no-bbox"]
-    assert "1 item(s) had no bbox" in caplog.text
-
-
-def test_stac_collection_items_skips_malformed_bbox(
-    stac: FakeSTAC, caplog: pytest.LogCaptureFixture,
-) -> None:
-    """An item whose bbox has the wrong length is skipped with a warning."""
-    _add_static_catalog(stac, [
-        _item("broken", "https://x/a.tif", [0, 0, 1]),
-        _item("ok", "https://x/b.tif", [0, 0, 1, 1]),
-    ])
-
-    with caplog.at_level(logging.WARNING, logger=sources.__name__):
-        items = stac_collection_items(f"{_BASE}/srtm/collection.json", bbox=_AOI)
-
-    assert [item["id"] for item in items] == ["ok"]
-    assert "malformed bbox" in caplog.text
-
-
-def test_stac_collection_items_paginates(stac: FakeSTAC) -> None:
-    """``next`` links are followed; their own query string replaces params."""
-    page2_url = f"{_BASE}/srtm/items?page=2"
-    _add_static_catalog(stac, [])
-    stac.add("GET", f"{_BASE}/srtm/items", _page(
-        [_item("a", "https://x/a.tif", [0, 0, 1, 1])], {"href": "./items?page=2"},
-    ))
-    stac.add("GET", page2_url, _page([_item("b", "https://x/b.tif", [0, 0, 1, 1])]))
-
-    items = stac_collection_items(f"{_BASE}/srtm/collection.json", bbox=_AOI)
-
-    assert [item["id"] for item in items] == ["a", "b"]
-    assert stac.calls[-1]["url"] == page2_url
-    assert stac.calls[-1]["params"] is None
-
-
-def test_stac_collection_items_respects_max_items(stac: FakeSTAC) -> None:
-    """``max_items`` truncates and stops before the next page."""
-    _add_static_catalog(stac, [])
-    stac.add("GET", f"{_BASE}/srtm/items", _page(
-        [_item("a", "https://x/a.tif", [0, 0, 1, 1]),
-         _item("b", "https://x/b.tif", [0, 0, 1, 1])],
-        {"href": "./items?page=2"},
-    ))
-
-    items = stac_collection_items(
-        f"{_BASE}/srtm/collection.json", bbox=_AOI, max_items=1
-    )
-
-    assert [item["id"] for item in items] == ["a"]
-
-
-def test_stac_collection_items_stops_on_repeated_next_link(
-    stac: FakeSTAC, caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A self-referencing ``next`` link stops with a warning."""
-    loop_url = f"{_BASE}/loop"
-    stac.add("GET", loop_url, _page([], {"href": loop_url}))
-
-    with caplog.at_level(logging.WARNING, logger=sources.__name__):
-        items = stac_collection_items({"links": [{"rel": "items", "href": loop_url}]})
-
-    assert items == []
-    assert "Repeated 'next' link" in caplog.text
-
-
-def test_stac_collection_items_full_doc_resolves_via_self_link(
-    stac: FakeSTAC,
-) -> None:
-    """A full Collection document resolves relative links via ``self``."""
-    stac.add("GET", f"{_BASE}/srtm/items", _page([]))
-    doc = {"links": [
-        {"rel": "self", "href": f"{_BASE}/srtm/collection.json"},
-        {"rel": "items", "href": "./items"},
-    ]}
-
-    stac_collection_items(doc)
-
-    assert stac.calls[0]["url"] == f"{_BASE}/srtm/items"
-
-
-def test_stac_collection_items_no_items_link_raises(stac: FakeSTAC) -> None:
-    """A collection without an ``items`` link raises ValueError."""
-    with pytest.raises(ValueError, match="no 'items' link"):
-        stac_collection_items({"href": "https://x/c.json", "links": []})
-
-
-@pytest.mark.parametrize(
-    ("collection", "error", "match"),
-    [
-        ({"id": "srtm"}, ValueError, "needs an 'href'"),
-        (42, TypeError, "URL string or a dict"),
-    ],
-    ids=["dict-without-href-or-links", "wrong-type"],
-)
-def test_stac_collection_items_rejects_bad_collection(
-    stac: FakeSTAC, collection: Any, error: type[Exception], match: str,
-) -> None:
-    """Unusable ``collection`` arguments raise before any request."""
-    with pytest.raises(error, match=match):
-        stac_collection_items(collection)
-
-    assert stac.calls == []
-
-
-def test_stac_collection_items_rejects_antimeridian_bbox(stac: FakeSTAC) -> None:
-    """Client-side filtering can't handle antimeridian boxes, so reject them."""
-    with pytest.raises(ValueError, match="antimeridian"):
-        stac_collection_items("https://x/c.json", bbox=(170, 60, -170, 70))
-
-
-# ---------------------------------------------------------------------------
-# OpenTopography wrappers
-# ---------------------------------------------------------------------------
-
-def test_opentopography_dem_urls_resolves_collection_by_id(
-    stac: FakeSTAC,
-) -> None:
-    """A collection title is looked up in the catalog, then queried."""
-    _add_static_catalog(stac, [
-        _item("tile1", "https://x/tile1.tif", [0, 0, 1, 1], asset_key="data"),
-    ])
-
-    urls = opentopography_dem_urls("SRTM GL1", _AOI, catalog_url=_CATALOG_URL)
-
-    assert urls == ["https://x/tile1.tif"]
-
-
-def test_opentopography_dem_urls_accepts_direct_url(stac: FakeSTAC) -> None:
-    """A collection URL skips the catalog lookup entirely."""
-    _add_static_catalog(stac, [
-        _item("tile1", "https://x/tile1.tif", [0, 0, 1, 1], asset_key="data"),
-    ])
-
-    opentopography_dem_urls(f"{_BASE}/srtm/collection.json", _AOI)
-
-    assert all(call["url"] != _CATALOG_URL for call in stac.calls)
-
-
-def test_opentopography_unknown_collection_lists_available(
-    stac: FakeSTAC,
-) -> None:
-    """With no close match and a short catalog, every ID is listed."""
-    _add_static_catalog(stac, [])
-
-    with pytest.raises(ValueError, match="Available: .*SRTM GL1.*COP30"):
-        opentopography_dem_urls(
-            "NoSuchDataset", _AOI, catalog_url=_CATALOG_URL
-        )
-
-    catalog_fetches = [c for c in stac.calls if c["url"] == _CATALOG_URL]
-    assert len(catalog_fetches) == 1  # regression: used to fetch twice
-
-
-def test_opentopography_unknown_collection_suggests_close_match(
-    stac: FakeSTAC,
-) -> None:
-    """A partial, case-insensitive match is suggested."""
-    _add_static_catalog(stac, [])
-
-    with pytest.raises(ValueError, match="Did you mean: \\['COP30'\\]"):
-        opentopography_dem_urls("cop", _AOI, catalog_url=_CATALOG_URL)
-
-
-def test_opentopography_unknown_collection_large_catalog_gives_count(
-    stac: FakeSTAC,
-) -> None:
-    """Catalogs too big to list in an error report a count instead."""
-    children = [
-        {"rel": "child", "href": f"./c{i}.json", "title": f"DATASET_{i}"}
-        for i in range(sources._MAX_LISTED_COLLECTIONS + 5)
-    ]
-    stac.add("GET", _CATALOG_URL, {"links": children})
-
-    with pytest.raises(ValueError, match="25 collections available"):
-        opentopography_dem_urls("zzz", _AOI, catalog_url=_CATALOG_URL)
-
-
-def test_opentopography_wrong_asset_key_lists_real_keys(stac: FakeSTAC) -> None:
-    """A wrong ``asset_key`` fails with the keys that do exist."""
-    _add_static_catalog(stac, [
-        _item("tile1", "https://x/tile1.tif", [0, 0, 1, 1], asset_key="data"),
-    ])
-
-    with pytest.raises(KeyError, match="\\['data'\\]"):
-        opentopography_dem_urls(
-            "SRTM GL1", _AOI, catalog_url=_CATALOG_URL, asset_key="elevation"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -968,31 +681,6 @@ def test_arcticdem_mosaic_no_tiles_raises(
         arcticdem_mosaic((0, 0, 1, 1))
 
     assert fake_loader == {}
-
-
-def test_opentopography_mosaic_clips_to_bounds(
-    stac: FakeSTAC, fake_loader: dict[str, Any],
-) -> None:
-    """Regression: OpenTopography tiles are now clipped like PGC tiles."""
-    _add_static_catalog(stac, [
-        _item("tile1", "https://x/tile1.tif", [0, 0, 1, 1], asset_key="data"),
-    ])
-
-    opentopography_mosaic("SRTM GL1", _AOI, catalog_url=_CATALOG_URL)
-
-    assert fake_loader["kwargs"]["bounds"] == _AOI
-
-
-def test_opentopography_mosaic_no_tiles_raises(
-    stac: FakeSTAC, fake_loader: dict[str, Any],
-) -> None:
-    """No intersecting tiles raises ValueError naming the collection."""
-    _add_static_catalog(stac, [
-        _item("far", "https://x/far.tif", [50, 50, 51, 51], asset_key="data"),
-    ])
-
-    with pytest.raises(ValueError, match="collection 'SRTM GL1'"):
-        opentopography_mosaic("SRTM GL1", _AOI, catalog_url=_CATALOG_URL)
 
 
 # ---------------------------------------------------------------------------
