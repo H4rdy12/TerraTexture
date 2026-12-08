@@ -68,7 +68,7 @@ _GRIDS = {
 
 def _write_tile(path: Path, data: np.ndarray, crs: str, origin: tuple[float, float], res: float) -> None:
     """
-    Write one float32 GeoTIFF tile with nodata -9999.
+    Write one float32 tile with nodata -9999 (GeoTIFF, or ESRI ``.flt`` + ``.hdr``).
 
     Args:
         path (Path): Output path.
@@ -80,8 +80,9 @@ def _write_tile(path: Path, data: np.ndarray, crs: str, origin: tuple[float, flo
     Returns:
         None
     """
+    driver = "EHdr" if path.suffix == ".flt" else "GTiff"
     with rasterio.open(
-        path, "w", driver="GTiff", width=data.shape[1], height=data.shape[0], count=1,
+        path, "w", driver=driver, width=data.shape[1], height=data.shape[0], count=1,
         dtype="float32", crs=crs, transform=from_origin(origin[0], origin[1], res, res), nodata=-9999.0,
     ) as dst:
         dst.write(data.astype(np.float32), 1)
@@ -144,6 +145,7 @@ def _add_product(
     footprint: str = "all",
     unit_type: str | None = None,
     tile_a: np.ndarray | None = None,
+    ext: str = ".tif",
 ) -> dict[str, Any]:
     """
     Register a two-tile local product ``LOCAL/<code>`` in the catalog.
@@ -163,6 +165,8 @@ def _add_product(
         footprint (str): ``"all"`` (both tiles) or ``"a"`` (tile A only).
         unit_type (str | None): Band unit to declare in the VRT.
         tile_a (np.ndarray | None): Custom data for tile A.
+        ext (str): Tile extension: ``".tif"`` or ``".flt"`` (ESRI float
+            grid with a ``.hdr`` sidecar the item doesn't list).
 
     Returns:
         dict[str, Any]: ``native`` bounds of each tile and the whole
@@ -170,9 +174,10 @@ def _add_product(
     """
     origin, res = _GRIDS[crs]
     a_origin, b_origin = origin, (origin[0] + 10 * res, origin[1])
-    _write_tile(tmp_path / "a.tif", tile_a if tile_a is not None else np.full((10, 10), values[0]), crs, a_origin, res)
-    _write_tile(tmp_path / "b.tif", np.full((10, 10), values[1]), crs, b_origin, res)
-    _write_vrt(tmp_path / "LOCAL.vrt", ["a.tif", "b.tif"], crs, origin, res, unit_type)
+    names = (f"a{ext}", f"b{ext}")
+    _write_tile(tmp_path / names[0], tile_a if tile_a is not None else np.full((10, 10), values[0]), crs, a_origin, res)
+    _write_tile(tmp_path / names[1], np.full((10, 10), values[1]), crs, b_origin, res)
+    _write_vrt(tmp_path / "LOCAL.vrt", list(names), crs, origin, res, unit_type)
 
     native = {
         "a": (a_origin[0], origin[1] - 10 * res, a_origin[0] + 10 * res, origin[1]),
@@ -182,9 +187,8 @@ def _add_product(
     lonlat = {key: tuple(transform_bounds(crs, "EPSG:4326", *box)) for key, box in native.items()}
 
     assets: dict[str, Any] = {
-        name: {"href": str(tmp_path / name), "bbox": list(lonlat[key]), "roles": ["data"],
-               "type": "image/tiff; application=geotiff; profile=cloud-optimized"}
-        for name, key in (("a.tif", "a"), ("b.tif", "b"))
+        name: {"href": str(tmp_path / name), "bbox": list(lonlat[key]), "roles": ["data"]}
+        for name, key in zip(names, ("a", "b"))
     }
     if vrt != "missing":
         href = tmp_path / ("LOCAL.vrt" if vrt == "ok" else "nope.vrt")
@@ -350,6 +354,25 @@ def test_only_intersecting_tiles_are_merged(
     fetch_dem("LOCAL", _inset(layout["native"]["b"]), bounds_crs="EPSG:32610")
 
     assert captured["paths"] == [str(tmp_path / "b.tif")]
+
+
+@pytest.mark.parametrize("vrt", ["ok", "missing"])
+def test_float_grid_finds_unlisted_hdr_sidecar(catalog: Any, tmp_path: Path, vrt: str) -> None:
+    """
+    Regression: ``.flt`` tiles read via VRT *and* tile fallback.
+
+    The ``.hdr`` holding their header isn't listed in the item; with the
+    GeoTIFF-only ``EMPTY_DIR`` setting GDAL couldn't see it and every
+    ESRI-float-grid product failed.
+    """
+    _add_product(catalog, tmp_path, ext=".flt", vrt=vrt)
+    assert select_product(list_products("LOCAL")).file_format == "esri-float-grid"
+
+    result = fetch_dem("LOCAL", (500050, 4000020, 500150, 4000080), bounds_crs="EPSG:32610")
+
+    assert result.read_method == ("vrt" if vrt == "ok" else "tiles")
+    np.testing.assert_array_equal(result.dem[:, :5], 100.0)
+    np.testing.assert_array_equal(result.dem[:, 5:], 200.0)
 
 
 # ---------------------------------------------------------------------------

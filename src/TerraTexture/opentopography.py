@@ -24,8 +24,10 @@ What that means for this module:
   but also intensity, orthophotos, canopy height... :func:`list_products`
   names and classifies them; :func:`fetch_dem` picks the best elevation
   product unless told otherwise.
-- **Tiles come in two formats.** Most products are Cloud Optimized
-  GeoTIFFs; the rest are legacy ESRI ArcInfo grids (``.adf``).
+- **Tiles come in six formats** (:data:`FILE_FORMATS`). Most products
+  are Cloud Optimized GeoTIFFs; the rest are legacy formats: ESRI
+  ArcInfo grids (``.adf``), ESRI float grids (``.flt`` + ``.hdr``),
+  ERDAS Imagine (``.img``), ASCII grids (``.asc``) and ``.grd``.
 - **Every tile carries a lon/lat bbox**, even when the data are in UTM or
   State Plane, so AOI filtering never needs a CRS lookup.
 - **Every product carries its real footprint** (a lon/lat GeoJSON
@@ -91,7 +93,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 from . import sources as _sources
 from .sources import (
@@ -170,9 +172,23 @@ _TITLE_PATTERNS: tuple[tuple[str, str], ...] = (
 _AUTO_KIND_RANK = {"dtm": 0, "dem": 1, "dsm": 2, "bathymetry": 3, "water-surface": 4}
 _AUTO_CODE_RANK = {"be": 0, "hb": 1, "hh": 0}
 
-# File formats, from the tile extensions.
-_GEOTIFF_EXTS = (".tif", ".tiff")
+# Tile file formats by extension -- every one found in the catalog.
+# scripts/check_opentopography_coverage.py reports any other extension.
+FILE_FORMATS: dict[str, str] = {
+    ".tif": "geotiff",          # Cloud Optimized GeoTIFF (most products)
+    ".tiff": "geotiff",
+    ".adf": "esri-grid",        # ArcInfo binary grid: a directory of .adf files
+    ".flt": "esri-float-grid",  # ESRI float grid: .flt + .hdr (+ .prj) sidecars
+    ".img": "erdas-imagine",
+    ".asc": "ascii-grid",
+    ".grd": "grd",              # GDAL-readable .grd grids
+}
 _ESRI_GRID_EXT = ".adf"
+
+# Only GeoTIFFs are self-contained. Every other format may need sidecar
+# files (.hdr, .prj, .aux.xml, .ige) that the STAC items don't list, so
+# GDAL must be allowed to look for them (see _gdal_env).
+_SELF_CONTAINED_FORMATS = frozenset({"geotiff"})
 
 _memory_cache: dict[str, dict[str, Any]] = {}
 
@@ -242,7 +258,10 @@ class OTProduct:
         kind (str): ``"dtm"``, ``"dsm"``, ``"dem"``, ``"bathymetry"``,
             ``"water-surface"``, ``"intensity"``, ``"orthophoto"``,
             ``"vegetation"`` or ``"unknown"``.
-        file_format (str): ``"geotiff"``, ``"esri-grid"`` or ``"unknown"``.
+        file_format (str): Tile format: a :data:`FILE_FORMATS` value
+            (``"geotiff"``, ``"esri-grid"``, ``"esri-float-grid"``,
+            ``"erdas-imagine"``, ``"ascii-grid"``, ``"grd"``), ``"mixed"``
+            or ``"unknown"``.
         n_tiles (int): Number of tiles (ESRI grids count once, not per
             ``.adf`` file).
         bbox (BBox): Product extent in lon/lat.
@@ -536,6 +555,11 @@ def _data_assets(item: dict[str, Any]) -> list[dict[str, Any]]:
     """
     Return an item's data-tile assets.
 
+    Some items list sidecar files with ``roles: ["data"]`` next to the
+    tiles (e.g. a ``.grd`` beside a ``.flt``). Tiles always carry a
+    ``bbox`` and those sidecars don't, so when an item mixes the two,
+    assets without a bbox are dropped.
+
     Args:
         item (dict[str, Any]): STAC Item.
 
@@ -543,7 +567,28 @@ def _data_assets(item: dict[str, Any]) -> list[dict[str, Any]]:
         list[dict[str, Any]]: Assets that hold raster tiles.
     """
     assets = item.get("assets") or {}
-    return [asset for asset in assets.values() if _is_data_asset(asset)]
+    data = [asset for asset in assets.values() if _is_data_asset(asset)]
+    with_bbox = [asset for asset in data if asset.get("bbox")]
+    return with_bbox if with_bbox and len(with_bbox) < len(data) else data
+
+
+def _quote_url(href: str) -> str:
+    """
+    Percent-encode characters GDAL's HTTP layer rejects (e.g. spaces).
+
+    Some tiles have spaces in their names (``"MUNGER MOUNTAIN.img"``).
+    Existing ``%xx`` escapes are kept, so this is safe to apply twice.
+    Local paths are returned unchanged.
+
+    Args:
+        href (str): URL or path.
+
+    Returns:
+        str: The encoded URL.
+    """
+    if not href.startswith(("http://", "https://")):
+        return href
+    return quote(href, safe=":/?#[]@!$&'()*+,;=%~")
 
 
 def _vrt_href(item: dict[str, Any]) -> str | None:
@@ -558,7 +603,7 @@ def _vrt_href(item: dict[str, Any]) -> str | None:
     """
     for asset in (item.get("assets") or {}).values():
         if isinstance(asset, dict) and str(asset.get("href", "")).lower().endswith(".vrt"):
-            return str(asset["href"])
+            return _quote_url(str(asset["href"]))
     return None
 
 
@@ -570,15 +615,16 @@ def _file_format(assets: Sequence[dict[str, Any]]) -> str:
         assets (Sequence[dict[str, Any]]): Data assets.
 
     Returns:
-        str: ``"geotiff"``, ``"esri-grid"`` or ``"unknown"`` (mixed,
-            other, or no tiles).
+        str: A :data:`FILE_FORMATS` value, ``"mixed"`` if tiles differ,
+            or ``"unknown"`` (unlisted extension, or no tiles).
     """
-    hrefs = [str(asset["href"]).lower() for asset in assets]
-    if hrefs and all(href.endswith(_GEOTIFF_EXTS) for href in hrefs):
-        return "geotiff"
-    if hrefs and all(href.endswith(_ESRI_GRID_EXT) for href in hrefs):
-        return "esri-grid"
-    return "unknown"
+    formats = {
+        FILE_FORMATS.get(os.path.splitext(str(asset["href"]).lower())[1], "unknown")
+        for asset in assets
+    }
+    if len(formats) == 1:
+        return formats.pop()
+    return "mixed" if formats and "unknown" not in formats else "unknown"
 
 
 def _tile_href(href: str) -> str:
@@ -586,7 +632,7 @@ def _tile_href(href: str) -> str:
     Return the path GDAL should open for the tile ``href`` belongs to.
 
     An ESRI grid is a directory of ``.adf`` files opened through its
-    ``hdr.adf``; anything else is opened as-is.
+    ``hdr.adf``; anything else is opened as-is. URLs are percent-encoded.
 
     Args:
         href (str): Asset href.
@@ -595,8 +641,8 @@ def _tile_href(href: str) -> str:
         str: The openable tile path.
     """
     if href.lower().endswith(_ESRI_GRID_EXT):
-        return href.rsplit("/", 1)[0] + "/hdr.adf"
-    return href
+        href = href.rsplit("/", 1)[0] + "/hdr.adf"
+    return _quote_url(href)
 
 
 def _footprint_polygons(geometry: Any) -> list[list[list[tuple[float, float]]]] | None:
@@ -1031,15 +1077,35 @@ _SENTINEL_ABS = 1e30
 # Metres per degree of longitude at the equator (WGS84, rounded).
 _METRES_PER_DEGREE = 111_320.0
 
-# GDAL settings for reading OpenTopography's public HTTPS bucket: never
-# list directories (items hold up to ~26k tiles), merge range requests,
-# and retry transient failures.
+# GDAL settings for reading OpenTopography's public HTTPS bucket: merge
+# range requests and retry transient failures. Directory listing is set
+# per format by _gdal_env().
 _GDAL_ENV = {
-    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
     "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES",
     "GDAL_HTTP_MAX_RETRY": "3",
     "GDAL_HTTP_RETRY_DELAY": "1",
 }
+
+
+def _gdal_env(file_format: str) -> dict[str, str]:
+    """
+    Return GDAL options for reading tiles of ``file_format``.
+
+    Directory listing is always off (items hold up to ~26k tiles in one
+    S3 "directory"). For GeoTIFFs, GDAL is also told there are no sibling
+    files at all (``EMPTY_DIR``), saving a request per sidecar probe. Other
+    formats keep their header or projection in sidecars the STAC items
+    don't list (``.flt`` needs its ``.hdr``), so GDAL must probe for them
+    by name (``TRUE``).
+
+    Args:
+        file_format (str): :attr:`OTProduct.file_format`.
+
+    Returns:
+        dict[str, str]: GDAL config options.
+    """
+    readdir = "EMPTY_DIR" if file_format in _SELF_CONTAINED_FORMATS else "TRUE"
+    return {**_GDAL_ENV, "GDAL_DISABLE_READDIR_ON_OPEN": readdir}
 
 
 @dataclass
@@ -1132,6 +1198,7 @@ def _read_vrt(
     bounds_crs: str,
     target_crs: Any,
     max_pixels: int | None,
+    gdal_env: dict[str, str] | None = None,
 ) -> tuple[Any, Any, Any, float | None, str | None]:
     """
     Read the AOI window from a product's VRT mosaic.
@@ -1145,6 +1212,8 @@ def _read_vrt(
         bounds_crs (str): CRS of ``bounds``.
         target_crs (Any): Reproject to this CRS first, or ``None``.
         max_pixels (int | None): Refuse windows larger than this.
+        gdal_env (dict[str, str] | None): GDAL options (default: those
+            for GeoTIFF).
 
     Returns:
         tuple: ``(data, transform, crs, nodata, band_unit)``.
@@ -1167,7 +1236,7 @@ def _read_vrt(
     from .io import DEMReadError
 
     try:
-        with rasterio.Env(**_GDAL_ENV), ExitStack() as stack:
+        with rasterio.Env(**(gdal_env or _gdal_env("geotiff"))), ExitStack() as stack:
             src = stack.enter_context(rasterio.open(url))
             if src.crs is None:
                 raise DEMReadError(f"{url} has no CRS")
@@ -1320,7 +1389,11 @@ def fetch_dem(
     ESRI-grid products are read correctly but slowly (tens of seconds
     even for small AOIs): the format isn't cloud-optimised, and the
     published VRTs for these products reference their grids through a
-    ``*.adf`` wildcard that GDAL can't expand over HTTP.
+    ``*.adf`` wildcard that GDAL can't expand over HTTP. The other legacy
+    formats (``.flt``, ``.img``, ``.asc``, ``.grd``) go through the VRT
+    like GeoTIFFs, with GDAL allowed to find their sidecar files; tile
+    names GDAL can't resolve inside a VRT (spaces) fall back to merging
+    the percent-encoded tile URLs.
 
     Args:
         dataset (str | OTDataset): Anything :func:`get_dataset` accepts.
@@ -1378,6 +1451,7 @@ def fetch_dem(
 
     nodata: float | None = None
     band_unit: str | None = None
+    gdal_env = _gdal_env(chosen.file_format)
     if chosen.file_format == "esri-grid":
         logger.warning(
             "%s/%s is stored as ESRI grids, which are slow to read remotely; "
@@ -1385,6 +1459,7 @@ def fetch_dem(
         )
         dem, _, transform, crs = load_dem_mosaic(
             tiles, target_crs=target_crs, bounds=box, bounds_crs=bounds_crs, prefer_s3=False,
+            gdal_env=gdal_env,
         )
         method = "esri-grid"
     else:
@@ -1392,13 +1467,14 @@ def fetch_dem(
             if chosen.vrt_url is None:
                 raise DEMReadError(f"{ds.name}/{chosen.code} publishes no VRT")
             dem, transform, crs, nodata, band_unit = _read_vrt(
-                chosen.vrt_url, box, bounds_crs, target_crs, max_pixels,
+                chosen.vrt_url, box, bounds_crs, target_crs, max_pixels, gdal_env,
             )
             method = "vrt"
         except DEMReadError as exc:
             logger.warning("Falling back to merging %d tile(s) directly: %s", len(tiles), exc)
             dem, _, transform, crs = load_dem_mosaic(
                 tiles, target_crs=target_crs, bounds=box, bounds_crs=bounds_crs, prefer_s3=False,
+                gdal_env=gdal_env,
             )
             method = "tiles"
 

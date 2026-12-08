@@ -371,6 +371,63 @@ def test_footprint_multipolygon_and_unknown_geometry() -> None:
     assert _footprint_intersects({"type": "Point", "coordinates": [0, 0]}, (10, 10, 11, 11))
 
 
+@pytest.mark.parametrize("hrefs, expected", [
+    (["a.tif", "b.TIFF"], "geotiff"),
+    (["g/hdr.adf", "g/w001001.adf"], "esri-grid"),
+    (["a.flt"], "esri-float-grid"),
+    (["a.img"], "erdas-imagine"),
+    (["a.asc"], "ascii-grid"),
+    (["a.grd"], "grd"),
+    (["a.tif", "b.img"], "mixed"),
+    (["a.tif", "b.xyz"], "unknown"),
+    ([], "unknown"),
+])
+def test_file_format(hrefs: list[str], expected: str) -> None:
+    """Every extension in the catalog maps to a format; anything else is flagged."""
+    assert ot._file_format([{"href": f"https://x/{h}"} for h in hrefs]) == expected
+
+
+def test_data_assets_drop_bboxless_sidecars() -> None:
+    """A .grd listed as data beside a .flt tile (MT16_Ackerman) isn't a tile."""
+    item = {"assets": {
+        "t.flt": {"href": "https://x/t.flt", "roles": ["data"], "bbox": [0, 0, 1, 1]},
+        "t.grd": {"href": "https://x/t.grd", "roles": ["data"]},
+        "p.vrt": {"href": "https://x/p.vrt", "roles": ["metadata"]},
+    }}
+
+    assert [a["href"] for a in ot._data_assets(item)] == ["https://x/t.flt"]
+
+
+def test_data_assets_keep_tiles_when_none_have_bbox() -> None:
+    """If no tile has a bbox, nothing is dropped (they can't be told apart)."""
+    item = {"assets": {"a": {"href": "https://x/a.tif"}, "b": {"href": "https://x/b.tif"}}}
+
+    assert len(ot._data_assets(item)) == 2
+
+
+@pytest.mark.parametrize("href, expected", [
+    ("https://h/r/TCDWY_be/MUNGER MOUNTAIN.img", "https://h/r/TCDWY_be/MUNGER%20MOUNTAIN.img"),
+    ("https://h/r/MUNGER%20MOUNTAIN.img", "https://h/r/MUNGER%20MOUNTAIN.img"),
+    ("https://h/r/g/hdr.adf", "https://h/r/g/hdr.adf"),
+    ("/local/dir with space/a.tif", "/local/dir with space/a.tif"),
+])
+def test_quote_url(href: str, expected: str) -> None:
+    """Spaces are encoded once; existing escapes and local paths are untouched."""
+    assert ot._quote_url(href) == expected
+
+
+def test_tile_href_esri_grid_and_spaces() -> None:
+    """ESRI grids open via hdr.adf; URLs are encoded."""
+    assert ot._tile_href("https://h/a b/w001001.adf") == "https://h/a%20b/hdr.adf"
+
+
+def test_gdal_env_per_format() -> None:
+    """Only GeoTIFFs get EMPTY_DIR; sidecar formats must be allowed to probe."""
+    assert ot._gdal_env("geotiff")["GDAL_DISABLE_READDIR_ON_OPEN"] == "EMPTY_DIR"
+    for fmt in ("esri-float-grid", "erdas-imagine", "ascii-grid", "grd", "esri-grid", "unknown"):
+        assert ot._gdal_env(fmt)["GDAL_DISABLE_READDIR_ON_OPEN"] == "TRUE"
+
+
 def test_epsg_hint_absent() -> None:
     """Ids without a numeric third field give no hint."""
     dataset = OTDataset(
