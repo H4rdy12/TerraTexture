@@ -481,6 +481,27 @@ def test_mosaic_float32_min_nodata(tmp_path: Path, bounds: tuple[float, ...] | N
         assert np.isnan(out[0, 0]) and np.isfinite(out).sum() == 99
 
 
+def test_mosaic_gdal_env_reaches_tile_opens(
+    adjacent_tiles: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """gdal_env options are in effect inside the worker threads that open tiles."""
+    from rasterio.env import getenv
+
+    import TerraTexture.io as io_module
+
+    seen: list[str | None] = []
+    real_open = io_module._open_raster_sync
+
+    def _spy(path: Any, prefer_s3: bool = False) -> Any:
+        seen.append(getenv().get("GDAL_DISABLE_READDIR_ON_OPEN"))
+        return real_open(path, prefer_s3=prefer_s3)
+
+    monkeypatch.setattr(io_module, "_open_raster_sync", _spy)
+    load_dem_mosaic(list(adjacent_tiles), gdal_env={"GDAL_DISABLE_READDIR_ON_OPEN": "TRUE"})
+
+    assert seen == ["TRUE", "TRUE"]
+
+
 def test_mosaic_accepts_archives_and_paths(
     tmp_path: Path, adjacent_tiles: tuple[Path, Path],
 ) -> None:

@@ -277,7 +277,10 @@ def _https_s3_url_to_vsis3(url: str) -> str:
     return url
 
 
-def _in_gdal_s3_env(func: Callable[..., _T]) -> Callable[..., _T]:
+def _in_gdal_s3_env(
+    func: Callable[..., _T],
+    env: dict[str, str] | None = None,
+) -> Callable[..., _T]:
     """
     Wrap ``func`` so it runs inside a ``rasterio.Env`` with S3 settings.
 
@@ -289,6 +292,8 @@ def _in_gdal_s3_env(func: Callable[..., _T]) -> Callable[..., _T]:
 
     Args:
         func (Callable[..., _T]): Function to run inside the environment.
+        env (dict[str, str] | None): GDAL options to use instead of
+            :data:`_GDAL_REMOTE_ENV`.
 
     Returns:
         Callable[..., _T]: Wrapped function with the same signature.
@@ -298,7 +303,7 @@ def _in_gdal_s3_env(func: Callable[..., _T]) -> Callable[..., _T]:
         import rasterio
 
         # with rasterio.Env(**_GDAL_S3_ENV):
-        with rasterio.Env(**_GDAL_REMOTE_ENV):
+        with rasterio.Env(**(env if env is not None else _GDAL_REMOTE_ENV)):
             return func(*args, **kwargs)
 
     return wrapper
@@ -744,6 +749,7 @@ def load_dem_mosaic(
     bounds: Sequence[float] | None = None,
     bounds_crs: CRSLike = "EPSG:4326",
     prefer_s3: bool = True,
+    gdal_env: dict[str, str] | None = None,
 ) -> tuple[npt.NDArray[np.float32], float, Affine, CRSLike | None]:
     """
     Merge one or more DEM tiles into a single seamless array.
@@ -789,6 +795,11 @@ def load_dem_mosaic(
             non-S3 hosts, so safe to leave on. Set ``False`` if ``/vsis3/``
             causes problems, e.g. an older GDAL without S3 support, or a
             network that allows HTTPS but blocks direct AWS access.
+        gdal_env (dict[str, str] | None): GDAL config options merged over
+            the defaults (:data:`_GDAL_REMOTE_ENV`) for every open and
+            read. E.g. ``{"GDAL_DISABLE_READDIR_ON_OPEN": "TRUE"}`` for
+            remote formats with sidecar files (``.flt`` + ``.hdr``),
+            which the default ``EMPTY_DIR`` hides from GDAL.
 
     Returns:
         tuple: A 4-tuple ``(dem, cellsize, transform, crs)``:
@@ -841,14 +852,15 @@ def load_dem_mosaic(
         bounds = _validate_bounds(bounds)
 
     labels = [str(p) for p in paths]
+    env = {**_GDAL_REMOTE_ENV, **(gdal_env or {})}
     open_tile = _in_gdal_s3_env(
-        functools.partial(_open_raster_sync, prefer_s3=prefer_s3)
+        functools.partial(_open_raster_sync, prefer_s3=prefer_s3), env
     )
 
     # AWS_NO_SIGN_REQUEST is harmless when nothing is rewritten to
     # /vsis3/: it only affects GDAL's S3 driver.
     # with rasterio.Env(**_GDAL_S3_ENV), ExitStack() as stack:
-    with rasterio.Env(**_GDAL_REMOTE_ENV), ExitStack() as stack:
+    with rasterio.Env(**env), ExitStack() as stack:
         srcs = _map_datasets_concurrently(open_tile, paths, labels, stack)
 
         if target_crs is None:
@@ -900,7 +912,8 @@ def load_dem_mosaic(
             # tile's window concurrently and hand merge() RAM-resident
             # copies instead.
             prefetch = _in_gdal_s3_env(
-                lambda pair: _read_window_to_memory(pair[0], pair[1], merge_nodata)
+                lambda pair: _read_window_to_memory(pair[0], pair[1], merge_nodata),
+                env,
             )
             windows = [
                 window_from_bounds(*merge_bounds, transform=src.transform)
