@@ -405,6 +405,18 @@ def test_aoi_between_tiles(catalog: Any, tmp_path: Path) -> None:
         fetch_dem("LOCAL", _inset(layout["native"]["b"]), bounds_crs="EPSG:32610")
 
 
+def test_tiles_disjoint_from_footprint_reported_as_catalog_defect(catalog: Any, tmp_path: Path) -> None:
+    """Tile bboxes nowhere near the footprint (NV10_Matsubara) get a specific error."""
+    layout = _add_product(catalog, tmp_path)
+    doc = catalog.docs[f"{_STAC}items/LOCAL_be.json"]
+    for name in ("a.tif", "b.tif"):
+        w, s, e, n = doc["assets"][name]["bbox"]
+        doc["assets"][name]["bbox"] = [w + 6.0, s, e + 6.0, n]   # one UTM zone east
+
+    with pytest.raises(ValueError, match="metadata for LOCAL/be is inconsistent"):
+        fetch_dem("LOCAL", layout["native"]["a"], bounds_crs="EPSG:32610")
+
+
 def test_non_elevation_product_reads_with_warning(
     catalog: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:

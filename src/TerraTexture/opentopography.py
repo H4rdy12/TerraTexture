@@ -1445,8 +1445,18 @@ def fetch_dem(
             ds.name, chosen.code, chosen.kind,
         )
 
-    tiles = _intersecting_tiles(_get_json(chosen.url, refresh), aoi)
+    item = _get_json(chosen.url, refresh)
+    tiles = _intersecting_tiles(item, aoi)
     if not tiles:
+        bboxes = [asset["bbox"] for asset in _data_assets(item) if asset.get("bbox")]
+        if bboxes and not any(chosen.intersects(bbox) for bbox in bboxes):
+            # Seen on NV10_Matsubara: tile bboxes (and the rasters' own
+            # georeferencing) are one UTM zone away from the footprint.
+            raise ValueError(
+                f"OpenTopography's metadata for {ds.name}/{chosen.code} is inconsistent: none of its "
+                "tiles' bboxes overlap the product's own footprint, so the rasters' georeferencing "
+                f"can't be trusted. Report it to OpenTopography ({ds.landing_page or ds.url})."
+            )
         raise ValueError(f"No tiles of {ds.name}/{chosen.code} intersect bounds {aoi} (lon/lat).")
 
     nodata: float | None = None
