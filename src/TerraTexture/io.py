@@ -564,12 +564,20 @@ def _read_window_to_memory(
     from rasterio.io import MemoryFile
 
     fill_value = nodata if nodata is not None else 0
+    # A NaN fill can't be stored in an integer tile (a uint8 grid mixed
+    # into a float product), so such tiles are promoted to float32.
+    nan_fill = isinstance(fill_value, float) and math.isnan(fill_value)
+    promote = nan_fill and not np.issubdtype(np.dtype(src.dtypes[0]), np.floating)
     try:
         # masked=True so the source's own nodata mask decides validity,
         # even when ``nodata`` (e.g. NaN) differs from its declared value.
-        data = src.read(
-            window=window, boundless=True, masked=True, fill_value=fill_value,
-        ).filled(fill_value)
+        masked = src.read(
+            window=window, boundless=True, masked=True,
+            fill_value=None if promote else fill_value,
+        )
+        if promote:
+            masked = masked.astype(np.float32)
+        data = masked.filled(fill_value)
     except RasterioError as exc:
         raise DEMReadError(
             f"Windowed read of {src.name} failed: {exc}"
@@ -587,6 +595,8 @@ def _read_window_to_memory(
         "transform": src.window_transform(window),
         "count": data.shape[0],
     })
+    if promote:
+        profile["dtype"] = "float32"
     if nodata is not None:
         profile["nodata"] = nodata
 
@@ -925,7 +935,8 @@ def load_dem_mosaic(
 
         try:
             mosaic, transform = rio_merge(
-                merge_sources, bounds=merge_bounds, nodata=merge_nodata
+                merge_sources, bounds=merge_bounds, nodata=merge_nodata,
+                dtype="float32" if merge_nodata is not nodata else None,
             )
         except (RasterioError, ValueError) as exc:
             raise DEMReadError(

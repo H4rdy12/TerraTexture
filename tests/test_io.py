@@ -502,6 +502,27 @@ def test_mosaic_gdal_env_reaches_tile_opens(
     assert seen == ["TRUE", "TRUE"]
 
 
+@pytest.mark.parametrize("bounds", [None, (5.0, 2.0, 15.0, 8.0)])
+def test_mosaic_float_and_integer_tiles(tmp_path: Path, bounds: tuple[float, ...] | None) -> None:
+    """
+    Regression: an integer tile in a float mosaic no longer crashes.
+
+    The NaN fill used for float mosaics can't be stored in a uint8 tile
+    ("Cannot convert fill_value nan to dtype uint8"; seen on
+    OpenTopography's MI09_Hardiman). Integer tiles are promoted instead,
+    and the result stays float32.
+    """
+    float_tile = np.full((10, 10), 100.5, dtype=np.float32)
+    int_tile = np.full((10, 10), 7, dtype=np.uint8)
+    _write_geotiff(tmp_path / "f.tif", float_tile, nodata=-9999.0, origin_x=0.0)
+    _write_geotiff(tmp_path / "u.tif", int_tile, nodata=255, origin_x=10.0)
+
+    dem, *_ = load_dem_mosaic([tmp_path / "f.tif", tmp_path / "u.tif"], bounds=bounds, bounds_crs=_TEST_CRS)
+
+    assert dem.dtype == np.float32
+    assert set(np.unique(dem[np.isfinite(dem)])) == {np.float32(100.5), np.float32(7.0)}
+
+
 def test_mosaic_accepts_archives_and_paths(
     tmp_path: Path, adjacent_tiles: tuple[Path, Path],
 ) -> None:
