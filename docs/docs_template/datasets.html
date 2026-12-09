@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TerraTexture &mdash; Datasets</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css" />
+  <style>
+    /* Rows come from datasets.json (docs/build_datasets.py), inlined by
+       build_docs.py as {{DATASETS_JSON}} so the page works from file://. */
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+      margin-bottom: 1rem;
+    }
+
+    .controls input[type="search"] {
+      flex: 1 1 260px;
+      font: inherit;
+      font-size: 0.9rem;
+      padding: 0.55rem 0.85rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg-card);
+      color: var(--text-primary);
+    }
+
+    .controls input[type="search"]:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
+
+    .chip-group { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+
+    .filter {
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 0.35rem 0.7rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .filter[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+
+    .count {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--text-dim);
+      margin-bottom: 0.75rem;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-card);
+      box-shadow: 0 1px 3px rgba(34,38,42,0.06);
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+
+    th, td {
+      text-align: left;
+      padding: 0.55rem 0.9rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      font-family: var(--mono);
+      font-size: 0.65rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      position: sticky;
+      top: 0;
+      background: var(--bg-card);
+      white-space: nowrap;
+    }
+
+    th button {
+      all: unset;
+      cursor: pointer;
+    }
+
+    th button:focus-visible { outline: 2px solid var(--blue); }
+    th[aria-sort="ascending"] button::after { content: " \2191"; }
+    th[aria-sort="descending"] button::after { content: " \2193"; }
+
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: var(--bg-hover); }
+
+    td code { font-family: var(--mono); font-size: 0.74rem; color: var(--blue); white-space: nowrap; }
+    td.title { min-width: 240px; }
+    td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    td a { color: var(--blue); }
+    .muted { color: var(--text-dim); }
+
+    .type {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.62rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 1px 6px;
+      border-radius: 4px;
+      margin: 0 3px 3px 0;
+      border: 1px solid var(--tag-border);
+      background: var(--tag-bg);
+      color: var(--tag-text);
+    }
+
+    .type.DSM { background: rgba(36,68,89,0.08); color: var(--blue); border-color: rgba(36,68,89,0.3); }
+
+    .section-label { margin-top: 2.5rem; }
+    main > .section-label:first-child { margin-top: 0; }
+    .summary { margin-bottom: 0.5rem; }
+    .summary table { font-size: 0.85rem; }
+    .summary tfoot td { font-weight: 500; border-top: 2px solid var(--border); border-bottom: none; }
+    .summary th.num, td.num { text-align: right; }
+    td.strong { font-weight: 500; color: var(--green); }
+    td.supplier { min-width: 200px; font-size: 0.78rem; color: var(--text-muted); }
+    td.licence { min-width: 160px; font-size: 0.78rem; }
+    .small { font-size: 0.74rem; line-height: 1.6; }
+    td details summary { cursor: pointer; color: var(--blue); font-family: var(--mono); font-size: 0.74rem; }
+    td details { text-align: left; }
+    tr.is-blocked td { background: rgba(150, 40, 40, 0.035); }
+
+    .status {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.62rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid;
+      white-space: nowrap;
+    }
+    .status.open { color: var(--green); background: var(--tag-bg); border-color: var(--tag-border); }
+    .status.publisher-open { color: var(--blue); background: rgba(36,68,89,0.08); border-color: rgba(36,68,89,0.3); }
+    .status.free-to-use { color: #7a5200; background: rgba(196,140,20,0.12); border-color: rgba(196,140,20,0.45); }
+    .status.blocked { color: #8a2a2a; background: rgba(150,40,40,0.08); border-color: rgba(150,40,40,0.35); }
+
+    .note {
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      line-height: 1.7;
+      max-width: 760px;
+      margin-top: 1.5rem;
+    }
+
+    .note code { font-family: var(--mono); font-size: 0.78rem; color: var(--blue); }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="header-left">
+      <img src="logo.jpg" alt="TerraTexture" />
+      <span class="header-wordmark">docs<span>/</span>datasets</span>
+    </div>
+    <nav class="header-nav" aria-label="Docs sections">
+      <a href="index.html">Overview</a>
+      <a href="api/TerraTexture.html">API</a>
+      <a href="datasets.html" aria-current="page">Datasets</a>
+    </nav>
+    <span class="header-right">built {{BUILD_DATE}}</span>
+  </header>
+
+  <div class="hero">
+    <div class="hero-eyebrow">Datasets</div>
+    <h1>Every <em>elevation</em> source</h1>
+    <p>Every elevation dataset TerraTexture knows about, including the ones it won&rsquo;t use, with who supplies it, its licence and how that licence was classified. Only open or free-to-use data is supported; datasets with no licence on record are listed for transparency but blocked in the package.</p>
+  </div>
+
+  <main>
+    <div class="section-label">Summary: datasets</div>
+    <div class="table-wrap summary">
+      <table id="summary-datasets"></table>
+    </div>
+
+    <div class="section-label">Summary: products</div>
+    <div class="table-wrap summary">
+      <table id="summary-products"></table>
+    </div>
+    <p class="note">A dataset can publish several products: a lidar survey usually has a bare-earth DTM and a highest-hit DSM, and some add intensity, vegetation-height or orthophoto layers, which aren't elevation. Only elevation products (DSM, DTM, DEM, bathymetry, water surface) are used for relief.</p>
+
+    <div class="section-label">How licences are classified</div>
+    <div class="table-wrap summary">
+      <table>
+        <thead><tr><th>Status</th><th>Meaning</th><th>Used by TerraTexture?</th></tr></thead>
+        <tbody>
+          <tr><td><span class="status open">Open licence</span></td><td>The source declares an open licence: CC BY, CC0, public domain, UK or Canadian Open Government Licence, NASA EOSDIS, or the Copernicus DEM licence.</td><td>Yes</td></tr>
+          <tr><td><span class="status publisher-open">Open (publisher)</span></td><td>The catalogue declares no licence, but the publisher releases the data openly (NASA SRTM and NASADEM are public domain). Recorded by name in <code>LICENSE_OVERRIDES</code>.</td><td>Yes</td></tr>
+          <tr><td><span class="status free-to-use">Free-to-use terms</span></td><td>Not an open licence, but the publisher&rsquo;s own terms allow free use with credit (JAXA AW3D30, swisstopo). The credit is written into every file and drawn on every map.</td><td>Yes, with credit</td></tr>
+          <tr><td><span class="status blocked">Blocked</span></td><td>No open licence or free-to-use terms on record, usually &ldquo;Not Provided&rdquo; in the catalogue. Listed here for transparency only.</td><td>No: the package refuses to list or fetch it</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section-label">All datasets</div>
+    <div class="controls">
+      <input type="search" id="q" placeholder="Search name, title, supplier, licence&hellip;" aria-label="Search datasets" />
+      <div class="chip-group" id="statuses" aria-label="Filter by licence status"></div>
+      <div class="chip-group" id="groups" aria-label="Filter by source"></div>
+      <div class="chip-group" id="types" aria-label="Filter by type"></div>
+    </div>
+    <div class="count" id="count" aria-live="polite"></div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-key="name"><button>Name</button></th>
+            <th data-key="title"><button>Title</button></th>
+            <th data-key="group"><button>Source</button></th>
+            <th data-key="types"><button>Type</button></th>
+            <th data-key="nproducts"><button>Products</button></th>
+            <th data-key="supplier"><button>Supplier</button></th>
+            <th data-key="license"><button>Licence</button></th>
+            <th data-key="status"><button>Status</button></th>
+            <th data-key="res_m"><button>Finest res.</button></th>
+            <th>Load with</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+
+    <p class="note">Types: <strong>DSM</strong> surface models keep buildings, trees and ice; <strong>DTM</strong> bare-earth models remove them; <strong>DEM</strong> is a product the publisher doesn't classify either way. Suppliers and their roles come from each catalogue&rsquo;s own provider records. Where TerraTexture applies a licence the catalogue doesn&rsquo;t state, the Licence column shows both. Resolutions are read from each product's own header (ground metres at the dataset's centre for lon/lat data); a blank means the product publishes no VRT to read it from. Rebuild this page's data with <code>uv run python docs/build_datasets.py</code>.</p>
+    <p class="note"><strong>Credits travel with the data.</strong> Every DEM TerraTexture writes (<code>terratexture ot fetch</code>, <code>fetch_lidar_dsm(out_tif=...)</code>) is tagged with its licence and required credit, and <code>plot_dem_basemap_luminosity_relief</code> draws that credit on the map next to the basemap&rsquo;s. Copernicus data carries its required notice verbatim; AW3D30 is credited &copy;JAXA under JAXA&rsquo;s terms. This page is a record of how TerraTexture classifies each licence, not legal advice: check each dataset&rsquo;s own licence and citation before publishing.</p>
+  </main>
+
+  <footer>
+    <span>Generated with <a href="https://pdoc.dev" target="_blank">pdoc</a></span>
+    <span>{{BUILD_DATE}}</span>
+  </footer>
+
+  <script id="data" type="application/json">{{DATASETS_JSON}}</script>
+  <script>
+    (function () {
+      var rows = JSON.parse(document.getElementById('data').textContent);
+      var STATUS = {
+        'open': 'Open licence', 'publisher-open': 'Open (publisher)',
+        'free-to-use': 'Free-to-use terms', 'blocked': 'Blocked'
+      };
+      var STATUS_ORDER = ['open', 'publisher-open', 'free-to-use', 'blocked'];
+      var GROUP_ORDER = ['National lidar', 'PGC polar mosaics', 'OpenTopography', 'Built-in'];
+      var TYPE_ORDER = ['DSM', 'DTM', 'DEM', 'Bathymetry', 'Water surface', 'Vegetation', 'Intensity', 'Orthophoto', 'Other'];
+      rows.forEach(function (r) { r.nproducts = r.products.length; });
+
+      function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+        });
+      }
+      function badge(st) { return '<span class="status ' + st + '">' + STATUS[st] + '</span>'; }
+
+      // ---- summary tables ----
+      function summary(table, label, keys, countFn) {
+        var head = '<thead><tr><th>' + label + '</th>' + STATUS_ORDER.map(function (st) {
+          return '<th class="num">' + badge(st) + '</th>';
+        }).join('') + '<th class="num">Supported</th><th class="num">Total</th></tr></thead>';
+        var totals = {}, body = keys.map(function (k) {
+          var cells = STATUS_ORDER.map(function (st) {
+            var n = countFn(k, st); totals[st] = (totals[st] || 0) + n;
+            return '<td class="num' + (n ? '' : ' muted') + '">' + n + '</td>';
+          });
+          var supported = countFn(k, 'open') + countFn(k, 'publisher-open') + countFn(k, 'free-to-use');
+          var total = supported + countFn(k, 'blocked');
+          return '<tr><td>' + esc(k) + '</td>' + cells.join('') +
+            '<td class="num strong">' + supported + '</td><td class="num">' + total + '</td></tr>';
+        }).join('');
+        var tSupported = (totals.open || 0) + (totals['publisher-open'] || 0) + (totals['free-to-use'] || 0);
+        var foot = '<tfoot><tr><td>Total</td>' + STATUS_ORDER.map(function (st) {
+          return '<td class="num">' + (totals[st] || 0) + '</td>';
+        }).join('') + '<td class="num strong">' + tSupported + '</td><td class="num">' + (tSupported + (totals.blocked || 0)) + '</td></tr></tfoot>';
+        document.getElementById(table).innerHTML = head + '<tbody>' + body + '</tbody>' + foot;
+      }
+
+      var groups = GROUP_ORDER.filter(function (g) { return rows.some(function (r) { return r.group === g; }); });
+      summary('summary-datasets', 'Source', groups, function (g, st) {
+        return rows.filter(function (r) { return r.group === g && r.status === st; }).length;
+      });
+      var productTypes = TYPE_ORDER.filter(function (t) {
+        return rows.some(function (r) { return r.products.some(function (p) { return p.kind === t; }); });
+      });
+      summary('summary-products', 'Product type', productTypes, function (t, st) {
+        return rows.reduce(function (n, r) {
+          return n + (r.status === st ? r.products.filter(function (p) { return p.kind === t; }).length : 0);
+        }, 0);
+      });
+
+      // ---- detailed table ----
+      var state = { q: '', group: null, type: null, status: null, key: null, dir: 1 };
+      var tbody = document.getElementById('rows');
+
+      function chips(el, values, field, labels) {
+        ['All'].concat(values).forEach(function (v) {
+          var b = document.createElement('button');
+          b.className = 'filter';
+          b.textContent = v === 'All' ? 'All' : (labels ? labels[v] : v);
+          b.setAttribute('aria-pressed', v === 'All' ? 'true' : 'false');
+          b.addEventListener('click', function () {
+            state[field] = v === 'All' ? null : v;
+            el.querySelectorAll('.filter').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+            render();
+          });
+          el.appendChild(b);
+        });
+      }
+      chips(document.getElementById('statuses'), STATUS_ORDER, 'status', STATUS);
+      chips(document.getElementById('groups'), groups, 'group');
+      chips(document.getElementById('types'), TYPE_ORDER.filter(function (t) {
+        return rows.some(function (r) { return r.types.indexOf(t) >= 0; });
+      }), 'type');
+
+      function sortValue(r, key) {
+        if (key === 'status') return STATUS_ORDER.indexOf(r.status);
+        var v = r[key];
+        if (Array.isArray(v)) v = v.join(',');
+        return v == null ? (key === 'res_m' ? Infinity : '') : v;
+      }
+
+      function render() {
+        var q = state.q.toLowerCase();
+        var shown = rows.filter(function (r) {
+          if (state.group && r.group !== state.group) return false;
+          if (state.type && r.types.indexOf(state.type) < 0) return false;
+          if (state.status && r.status !== state.status) return false;
+          if (!q) return true;
+          return [r.name, r.title, r.license, r.catalog_license, r.supplier, r.group, r.types.join(' '), STATUS[r.status]]
+            .join(' ').toLowerCase().indexOf(q) >= 0;
+        });
+        if (state.key) {
+          shown.sort(function (a, b) {
+            var x = sortValue(a, state.key), y = sortValue(b, state.key);
+            return (x < y ? -1 : x > y ? 1 : 0) * state.dir;
+          });
+        }
+        tbody.innerHTML = shown.map(function (r) {
+          var res = r.res_m == null ? '<span class="muted">&ndash;</span>'
+            : (r.res_m < 10 ? r.res_m.toFixed(r.res_m < 1 ? 2 : 1) : Math.round(r.res_m)) + ' m';
+          var title = r.link ? '<a href="' + esc(r.link) + '" target="_blank" rel="noopener">' + esc(r.title) + '</a>' : esc(r.title);
+          var licence = esc(r.license);
+          if (r.catalog_license && r.catalog_license !== r.license) {
+            licence += '<div class="muted small">catalogue: ' + esc(r.catalog_license) + '</div>';
+          }
+          var products = '<details><summary>' + r.nproducts + '</summary>' + r.products.map(function (p) {
+            return '<div class="small"><code>' + esc(p.code) + '</code> ' + esc(p.kind) + (p.elevation ? '' : ' <span class="muted">(not elevation)</span>') + '</div>';
+          }).join('') + '</details>';
+          var call = r.call ? '<code>' + esc(r.call) + '</code>' : '<span class="muted">not available</span>';
+          return '<tr' + (r.status === 'blocked' ? ' class="is-blocked"' : '') + '>' +
+            '<td><code>' + esc(r.name) + '</code></td>' +
+            '<td class="title">' + title + '</td>' +
+            '<td>' + esc(r.group) + '</td>' +
+            '<td>' + r.types.map(function (t) { return '<span class="type ' + esc(t) + '">' + esc(t) + '</span>'; }).join('') + '</td>' +
+            '<td class="num">' + products + '</td>' +
+            '<td class="supplier">' + esc(r.supplier) + '</td>' +
+            '<td class="licence">' + licence + '</td>' +
+            '<td>' + badge(r.status) + '</td>' +
+            '<td class="num">' + res + '</td>' +
+            '<td>' + call + '</td>' +
+            '</tr>';
+        }).join('');
+        document.getElementById('count').textContent = shown.length + ' of ' + rows.length + ' datasets';
+      }
+
+      document.getElementById('q').addEventListener('input', function (e) { state.q = e.target.value; render(); });
+      document.querySelectorAll('th[data-key] button').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var th = b.parentNode, key = th.getAttribute('data-key');
+          state.dir = state.key === key ? -state.dir : 1;
+          state.key = key;
+          document.querySelectorAll('th[data-key]').forEach(function (x) { x.removeAttribute('aria-sort'); });
+          th.setAttribute('aria-sort', state.dir > 0 ? 'ascending' : 'descending');
+          render();
+        });
+      });
+      render();
+    })();
+  </script>
+
+</body>
+</html>

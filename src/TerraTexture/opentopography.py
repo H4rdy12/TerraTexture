@@ -55,10 +55,16 @@ Caching:
     ``TERRATEXTURE_CACHE_DIR=""`` to disable the disk cache entirely.
 
 Licensing:
-    Each dataset has its own license and citation
-    (:attr:`OTDataset.license`, :attr:`OTDataset.citation`,
-    :attr:`OTDataset.doi`). Check them before publishing anything derived
-    from the data.
+    Only openly licensed data is available. Datasets whose license isn't
+    an open one (:func:`is_open_license`) -- including the ~45 the
+    catalog lists as "Not Provided" -- are left out of
+    :func:`list_datasets`, and :func:`get_dataset`, :func:`list_products`
+    and :func:`fetch_dem` refuse them with :class:`NotOpenDataError`.
+    A few datasets the catalog leaves blank have a known open license
+    from their publisher (:data:`LICENSE_OVERRIDES`, e.g. NASA's SRTM).
+    Each dataset still has its own attribution and citation
+    requirements (:attr:`OTDataset.license`, :attr:`OTDataset.citation`,
+    :attr:`OTDataset.doi`); follow them when publishing.
 
 Dependencies:
     ``requests`` for catalog requests; ``rasterio`` for reading rasters
@@ -131,6 +137,67 @@ _CACHE_ENV = "TERRATEXTURE_CACHE_DIR"
 
 # Concurrent collection fetches when listing the whole catalog.
 _LIST_WORKERS = 8
+
+# Licenses counted as open (case-insensitive regexes over the license
+# string): Creative Commons BY / BY-SA / CC0, public domain, the UK and
+# Canadian Open Government Licences, NASA's EOSDIS policy (no restrictions)
+# and the Copernicus DEM licence (free for any use with attribution).
+OPEN_LICENSE_PATTERNS = (
+    r"\bCC[ -]?BY\b",
+    r"\bCC0\b",
+    r"creative commons",
+    r"public domain",
+    r"open government licen[cs]e",
+    r"\bEOSDIS\b",
+    r"\bCOPERNICUS\b",
+)
+
+# Datasets the catalog lists without a license, but whose publisher
+# releases them openly or free to use. Used in place of the catalog's
+# license string, and they count as open (see OTDataset.is_open).
+_JAXA_TERMS = "JAXA AW3D30 terms of use: free, including commercial use, with credit to JAXA"
+LICENSE_OVERRIDES = {
+    "SRTM_GL1": "Public domain (NASA)",
+    "SRTM_GL1_Ellip": "Public domain (NASA)",
+    "SRTM_GL3": "Public domain (NASA)",
+    "NASADEM": "Public domain (NASA)",
+    "AW3D30": _JAXA_TERMS,
+    "AW3D30_E": _JAXA_TERMS,
+}
+
+# The credit each publisher asks for, where it isn't just the dataset and
+# licence. Copernicus requires its notice verbatim (it's the licence text).
+ATTRIBUTION_OVERRIDES = {
+    "SRTM_GL1": "NASA SRTM GL1, via OpenTopography",
+    "SRTM_GL1_Ellip": "NASA SRTM GL1, via OpenTopography",
+    "SRTM_GL3": "NASA SRTM GL3, via OpenTopography",
+    "NASADEM": "NASA NASADEM, via OpenTopography",
+    "AW3D30": "\u00a9JAXA ALOS World 3D 30 m (AW3D30), via OpenTopography",
+    "AW3D30_E": "\u00a9JAXA ALOS World 3D 30 m (AW3D30), via OpenTopography",
+    "COP30": "Copernicus GLO-30: \u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 "
+             "provided under COPERNICUS by the European Union and ESA",
+    "COP90": "Copernicus GLO-90: \u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 "
+             "provided under COPERNICUS by the European Union and ESA",
+}
+
+
+class NotOpenDataError(ValueError):
+    """Raised for a dataset whose license isn't open (see :func:`is_open_license`)."""
+
+
+def is_open_license(license: str) -> bool:
+    """
+    Whether a license string is one TerraTexture treats as open.
+
+    Args:
+        license (str): A license as published, e.g. ``"CC BY 4.0"``.
+
+    Returns:
+        bool: ``True`` for the licenses in :data:`OPEN_LICENSE_PATTERNS`;
+            ``False`` for anything else, including ``"Not Provided"``.
+    """
+    return any(re.search(pattern, license or "", re.IGNORECASE) for pattern in OPEN_LICENSE_PATTERNS)
+
 
 # Product kinds whose pixel values are heights.
 ELEVATION_KINDS = frozenset({"dtm", "dsm", "dem", "bathymetry", "water-surface"})
@@ -208,13 +275,20 @@ class OTDataset:
         title (str): Human-readable title.
         ot_id (str): OpenTopography's id, e.g. ``"OTSRTM.082015.4326.1"``.
         bbox (BBox): Overall extent in lon/lat.
-        license (str): License string as published (may be
-            ``"Not Provided"``).
+        license (str): The license TerraTexture applies: the catalog's,
+            or the publisher's from :data:`LICENSE_OVERRIDES` where the
+            catalog has none.
         doi (str | None): Dataset DOI.
         citation (str | None): Recommended citation.
         url (str): Collection document URL.
         landing_page (str | None): OpenTopography's page for the dataset.
         product_urls (tuple[str, ...]): Item URLs, one per product variant.
+        catalog_license (str | None): The license string exactly as the
+            catalog publishes it (e.g. ``"Not Provided"``), kept for
+            transparency when :attr:`license` comes from an override.
+        providers (tuple[tuple[str, str], ...]): ``(name, roles)`` for
+            every provider the catalog lists other than OpenTopography
+            itself, e.g. ``("NCALM", "Collector")``.
     """
 
     name: str
@@ -227,6 +301,44 @@ class OTDataset:
     url: str
     landing_page: str | None
     product_urls: tuple[str, ...]
+    catalog_license: str | None = None
+    providers: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def license_status(self) -> str:
+        """
+        How the dataset's license was classified, for transparency.
+
+        Returns:
+            str: ``"open"`` (the catalog declares an open license),
+                ``"publisher-open"`` (the catalog doesn't, but the
+                publisher releases it openly; see :data:`LICENSE_OVERRIDES`),
+                ``"free-to-use"`` (the publisher's own free-to-use terms,
+                not an open license) or ``"blocked"`` (no open license or
+                terms on record; TerraTexture won't read it).
+        """
+        if self.name in LICENSE_OVERRIDES:
+            return "publisher-open" if is_open_license(LICENSE_OVERRIDES[self.name]) else "free-to-use"
+        return "open" if is_open_license(self.license) else "blocked"
+
+    @property
+    def is_open(self) -> bool:
+        """
+        Whether the data may be used: an open licence (see
+        :func:`is_open_license`) or a publisher's free-to-use terms recorded
+        in :data:`LICENSE_OVERRIDES`.
+        """
+        return self.name in LICENSE_OVERRIDES or is_open_license(self.license)
+
+    @property
+    def attribution(self) -> str:
+        """
+        The credit line the licence asks for, e.g. for a map caption.
+
+        Written into GeoTIFFs from ``terratexture ot fetch`` and drawn on
+        maps by :func:`TerraTexture.basemap.plot_dem_basemap_luminosity_relief`.
+        """
+        return ATTRIBUTION_OVERRIDES.get(self.name) or f"{self.name}, via OpenTopography ({self.license})"
 
     @property
     def epsg_hint(self) -> int | None:
@@ -524,7 +636,13 @@ def _parse_collection(doc: dict[str, Any], url: str) -> OTDataset:
         title=str(doc.get("title") or name),
         ot_id=str(doc.get("id") or ""),
         bbox=bbox,
-        license=str(doc.get("license") or "unknown"),
+        license=LICENSE_OVERRIDES.get(name) or str(doc.get("license") or "unknown"),
+        catalog_license=str(doc.get("license") or "unknown"),
+        providers=tuple(
+            (str(p.get("name")), ", ".join(str(r) for r in p.get("roles") or []))
+            for p in doc.get("providers") or []
+            if isinstance(p, dict) and p.get("name") and str(p.get("name")) != "OpenTopography"
+        ),
         doi=doc.get("sci:doi"),
         citation=doc.get("sci:citation"),
         url=url,
@@ -879,13 +997,39 @@ def _load_dataset(url: str, refresh: bool) -> OTDataset | None:
         return None
 
 
+def catalog_overview(refresh: bool = False) -> list[tuple[OTDataset, list[OTProduct]]]:
+    """
+    Every dataset in the catalog with its products, *including* the ones
+    TerraTexture blocks -- for reporting what's in and what's out, and why
+    (see :attr:`OTDataset.license_status`). Nothing here reads data.
+
+    Args:
+        refresh (bool): Bypass the cache.
+
+    Returns:
+        list[tuple[OTDataset, list[OTProduct]]]: Sorted by dataset name.
+    """
+    urls = _collection_urls(refresh)
+    with ThreadPoolExecutor(max_workers=_LIST_WORKERS) as executor:
+        datasets = [d for d in executor.map(lambda url: _load_dataset(url, refresh), urls) if d is not None]
+
+    def products(ds: OTDataset) -> list[OTProduct]:
+        return [_parse_product(_get_json(url, refresh), url, ds) for url in ds.product_urls]
+
+    with ThreadPoolExecutor(max_workers=_LIST_WORKERS) as executor:
+        listed = list(executor.map(products, datasets))
+    return sorted(zip(datasets, listed), key=lambda pair: pair[0].name.lower())
+
+
 def list_datasets(
     aoi: Sequence[float] | None = None,
     aoi_crs: str = "EPSG:4326",
     refresh: bool = False,
 ) -> list[OTDataset]:
     """
-    List OpenTopography datasets, optionally only those covering an AOI.
+    List openly licensed OpenTopography datasets, optionally only those
+    covering an AOI. Datasets without an open license are left out (see
+    :func:`is_open_license`).
 
     The first call fetches every collection document (~285 small
     requests, 8 at a time); later calls are served from the cache.
@@ -916,7 +1060,7 @@ def list_datasets(
     with ThreadPoolExecutor(max_workers=workers) as executor:
         loaded = list(executor.map(lambda url: _load_dataset(url, refresh), urls))
 
-    datasets = [dataset for dataset in loaded if dataset is not None]
+    datasets = [dataset for dataset in loaded if dataset is not None and dataset.is_open]
     if aoi_4326 is not None:
         datasets = [dataset for dataset in datasets if _bbox_intersects(dataset.bbox, aoi_4326)]
     return sorted(datasets, key=lambda dataset: dataset.name.lower())
@@ -924,7 +1068,7 @@ def list_datasets(
 
 def get_dataset(dataset: str | OTDataset, refresh: bool = False) -> OTDataset:
     """
-    Look up one dataset by name, OpenTopography id, title or URL.
+    Look up one openly licensed dataset by name, OpenTopography id, title or URL.
 
     Matching a name (``"SRTM_GL1"``, case-insensitive; spaces and hyphens
     count as underscores, so ``"srtm gl1"`` works) needs only the root
@@ -941,9 +1085,21 @@ def get_dataset(dataset: str | OTDataset, refresh: bool = False) -> OTDataset:
         OTDataset: The dataset.
 
     Raises:
+        NotOpenDataError: If the dataset's license isn't open.
         ValueError: If nothing matches; the message suggests close names.
         STACError: If a needed document can't be fetched.
     """
+    found = _find_dataset(dataset, refresh)
+    if not found.is_open:
+        raise NotOpenDataError(
+            f"OpenTopography dataset {found.name!r} is not openly licensed (license: {found.license!r}), "
+            "so TerraTexture won't read it. See list_datasets() for the open ones."
+        )
+    return found
+
+
+def _find_dataset(dataset: str | OTDataset, refresh: bool) -> OTDataset:
+    """Resolve :func:`get_dataset`'s argument to a dataset, open or not."""
     if isinstance(dataset, OTDataset):
         return dataset
     key = str(dataset).strip()
@@ -1434,6 +1590,7 @@ def fetch_dem(
     aoi = _validate_bbox(_reproject_bbox_to_4326(box, bounds_crs), name="bounds (in EPSG:4326)")
 
     ds = get_dataset(dataset, refresh)
+    logger.info("%s is used under %s; credit: %s", ds.name, ds.license, ds.attribution)
     if not _bbox_intersects(ds.bbox, aoi):
         raise ValueError(
             f"bounds {aoi} (lon/lat) are outside dataset {ds.name!r}, which covers {ds.bbox}. "

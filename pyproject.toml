@@ -30,6 +30,13 @@ basemap = [
     "contextily",
 ]
 rust = ["terra_texture_rs"]
+# Open national lidar DSMs (TerraTexture.lidar). laspy + lazrs are only
+# needed to grid point clouds (the USGS 3DEP "ept" routine).
+lidar = [
+    "rasterio",
+    "requests",
+    "laspy[lazrs]",
+]
 # Scientific data on relief (TerraTexture.scientific): xarray DataArrays,
 # Zarr / NetCDF stores, and vector masks (e.g. RGI glacier outlines).
 # Arrays and GeoTIFFs work with just the `raster` extra.

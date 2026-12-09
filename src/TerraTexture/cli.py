@@ -55,6 +55,8 @@ def _run_opentopography(args):
         import numpy as np
         import rasterio
 
+        from .io import dem_credit_tags
+
         kwargs = {} if args.max_pixels is None else {"max_pixels": args.max_pixels}
         result = ot.fetch_dem(
             args.dataset, (args.min_x, args.min_y, args.max_x, args.max_y), product=args.product,
@@ -73,6 +75,7 @@ def _run_opentopography(args):
                 OT_CITATION=str(result.dataset.citation),
                 VERTICAL_UNITS=result.vertical_units,
                 VERTICAL_UNITS_INFERRED=str(result.vertical_units_inferred),
+                **dem_credit_tags(result.dataset.license, result.dataset.attribution),
             )
             if not result.vertical_units_inferred:
                 dst.units = (result.vertical_units,)
@@ -80,7 +83,8 @@ def _run_opentopography(args):
         print(f"Saved {args.out_tif}: {result.dataset.name}/{result.product.code} {dem.shape[0]}x{dem.shape[1]}")
         print(f"  cellsize {result.cellsize:g} {result.horizontal_units} (~{result.cellsize_m or float('nan'):.2f} m), "
               f"elevations in {result.vertical_units}{inferred}, crs {result.crs}")
-        print(f"  license: {result.dataset.license}\n  cite: {result.dataset.citation}")
+        print(f"  license: {result.dataset.license}\n  credit: {result.dataset.attribution}"
+              f"\n  cite: {result.dataset.citation}")
 
 
 def _write_geotiff(path, dem, transform, crs):

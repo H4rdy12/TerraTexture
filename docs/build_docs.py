@@ -13,6 +13,8 @@ Usage:
 Output goes to docs/site/ :
     docs/site/index.html        -- branded landing page (the actual entry point)
     docs/site/logo.jpg          -- project logo
+    docs/site/site.css          -- styles shared by the hand-written pages
+    docs/site/datasets.html     -- every elevation dataset (table from docs/build_datasets.py)
     docs/site/api/*.html        -- pdoc-generated module docs
 
 Open docs/site/index.html directly in a browser, or serve it:
@@ -132,16 +134,30 @@ def main():
         cwd=REPO_ROOT,
     )
 
-    # -- logo, alongside the landing page --
+    # -- logo and shared stylesheet, alongside the landing page --
     shutil.copy(TEMPLATE_DIR / "logo.jpg", OUTPUT_DIR / "logo.jpg")
+    shutil.copy(TEMPLATE_DIR / "site.css", OUTPUT_DIR / "site.css")
 
-    # -- landing page, with {{VERSION}}/{{BUILD_DATE}} filled in --
-    landing_html = (TEMPLATE_DIR / "landing.html").read_text()
-    landing_html = landing_html.replace("{{VERSION}}", get_version())
-    landing_html = landing_html.replace(
-        "{{BUILD_DATE}}", datetime.date.today().isoformat()
+    # -- landing + datasets pages, with placeholders filled in --
+    placeholders = {
+        "{{VERSION}}": get_version(),
+        "{{RUST_VERSION}}": get_rust_version(),
+        "{{BUILD_DATE}}": datetime.date.today().isoformat(),
+    }
+    # datasets.json (docs/build_datasets.py) is inlined so the page works
+    # from file://; "</" is escaped so the JSON can't close its <script>.
+    placeholders["{{DATASETS_JSON}}"] = (
+        (TEMPLATE_DIR / "datasets.json").read_text(encoding="utf-8").replace("</", "<\\/")
     )
-    (OUTPUT_DIR / "index.html").write_text(landing_html)
+    pages = [
+        ("landing.html", "index.html"),
+        ("datasets.html", "datasets.html"),
+    ]
+    for template, output in pages:
+        html = (TEMPLATE_DIR / template).read_text(encoding="utf-8")
+        for key, value in placeholders.items():
+            html = html.replace(key, value)
+        (OUTPUT_DIR / output).write_text(html, encoding="utf-8")
 
     # -- optional: Rust API docs, into docs/site/rust/ --
     if args.rust:

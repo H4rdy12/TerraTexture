@@ -824,6 +824,34 @@ def _plot(
     return fig, ax
 
 
+_PGC_CREDIT = {
+    "arcticdem": "ArcticDEM, Polar Geospatial Center (CC BY 4.0)",
+    "rema": "REMA, Polar Geospatial Center (CC BY 4.0)",
+}
+
+
+def _dem_attribution(dem_path: Any, dem_product: str) -> str | None:
+    """
+    Credit for the elevation data: the attribution tag TerraTexture's
+    writers put in the GeoTIFF, or PGC's for an ``aoi_bounds`` mosaic.
+    """
+    if dem_path is None:
+        return _PGC_CREDIT.get(str(dem_product).lower())
+    from .io import read_dem_credit
+
+    return read_dem_credit(dem_path)
+
+
+def _join_credits(imagery: Any, elevation: str | None) -> str | None:
+    """``"<imagery credit> | Elevation: <dem credit>"``, skipping missing parts."""
+    parts = []
+    if isinstance(imagery, str) and imagery:
+        parts.append(imagery)
+    if elevation:
+        parts.append(f"Elevation: {elevation}")
+    return " | ".join(parts) or None
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -961,7 +989,10 @@ def plot_dem_basemap_luminosity_relief(
               stretch settings used. Lets
               :mod:`TerraTexture.scientific` re-derive relief for a data
               region without fetching the DEM again.
-            - ``attribution`` (str | None): imagery credit text.
+            - ``attribution`` (str | None): the credit drawn on the map:
+              imagery credit, then ``"Elevation: ..."`` from the DEM's
+              licence tags (see :func:`TerraTexture.io.read_dem_credit`).
+            - ``dem_attribution`` (str | None): the elevation credit alone.
             - ``extent``, ``transform``, ``crs``, ``shape``: the grid.
             - ``timings`` (dict[str, float]): seconds per stage.
 
@@ -1016,6 +1047,8 @@ def plot_dem_basemap_luminosity_relief(
             imagery, crs, transform, (height, width), imagery_bands, imagery_stretch, timer,
         )
         attribution = imagery_attribution
+    dem_attribution = _dem_attribution(dem_path, dem_product)
+    attribution = _join_credits(attribution, dem_attribution)
     with timer("final_blend"):
         luminosity_composite, final = _composite(
             basemap_rgb, relief["relief_luminosity"], relief_strength
@@ -1051,7 +1084,8 @@ def plot_dem_basemap_luminosity_relief(
             "curvature_std": curvature_std,
             "hillshade_std": hillshade_std,
         },
-        "attribution": attribution if isinstance(attribution, str) and attribution else None,
+        "attribution": attribution,
+        "dem_attribution": dem_attribution,
         "timings": dict(timer.stages),
     }
     return fig, ax, layers

@@ -106,3 +106,24 @@ def catalog(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RecordedCatalog:
     ot._memory_cache.clear()
     yield router
     ot._memory_cache.clear()
+
+
+# Recorded collections the live catalog lists as "Not Provided". They're
+# kept as fixtures because they exercise parsing paths nothing else does
+# (ESRI grids, irregular footprints, eight product variants); tests of
+# those paths opt in to treating them as open with this fixture.
+_UNLICENSED_FIXTURES = ("SONOMA_LIDAR", "AZ12_USFS")
+
+
+@pytest.fixture
+def licensed_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Treat the recorded "Not Provided" collections as openly licensed.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): pytest's monkeypatch fixture.
+    """
+    from TerraTexture import opentopography as ot
+
+    for name in _UNLICENSED_FIXTURES:
+        monkeypatch.setitem(ot.LICENSE_OVERRIDES, name, "CC BY 4.0 (test fixture)")

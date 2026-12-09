@@ -147,6 +147,56 @@ _S3_PATH_STYLE_RE = re.compile(
 # Exceptions
 # ---------------------------------------------------------------------------
 
+# GeoTIFF tags recording a DEM's licence and the credit that licence
+# requires. Every TerraTexture writer sets them (CLI ``ot fetch``,
+# ``lidar.fetch_lidar_dsm(out_tif=...)``), and
+# ``basemap.plot_dem_basemap_luminosity_relief`` reads them back to draw
+# the elevation credit on the map, so the attribution travels with the data.
+DEM_LICENSE_TAG = "TT_DEM_LICENSE"
+DEM_ATTRIBUTION_TAG = "TT_DEM_ATTRIBUTION"
+
+
+def dem_credit_tags(license: str, attribution: str) -> dict[str, str]:
+    """
+    Tags to write into a DEM GeoTIFF (``dst.update_tags(**tags)``).
+
+    Args:
+        license (str): The data's licence, e.g. ``"CC BY 4.0"``.
+        attribution (str): The credit line the licence requires.
+
+    Returns:
+        dict[str, str]: ``{DEM_LICENSE_TAG: ..., DEM_ATTRIBUTION_TAG: ...}``.
+    """
+    return {DEM_LICENSE_TAG: license, DEM_ATTRIBUTION_TAG: attribution}
+
+
+def read_dem_credit(paths: RasterPath | Sequence[RasterPath]) -> str | None:
+    """
+    The attribution recorded in one or more DEM files' tags.
+
+    Args:
+        paths (RasterPath | Sequence[RasterPath]): DEM path(s).
+
+    Returns:
+        str | None: Distinct credits joined with ``"; "``, or ``None`` if
+            no file carries one (or a file can't be opened).
+    """
+    import rasterio
+
+    if isinstance(paths, (str, os.PathLike)):
+        paths = [paths]
+    credits: list[str] = []
+    for path in paths:
+        try:
+            with rasterio.open(path) as src:
+                credit = src.tags().get(DEM_ATTRIBUTION_TAG)
+        except Exception:  # noqa: BLE001 -- archives / URLs without tags just have no credit
+            continue
+        if credit and credit not in credits:
+            credits.append(credit)
+    return "; ".join(credits) or None
+
+
 class DEMReadError(OSError):
     """
     Raised when a DEM cannot be opened, read, reprojected or merged.
