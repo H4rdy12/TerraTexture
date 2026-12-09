@@ -30,6 +30,16 @@ basemap = [
     "contextily",
 ]
 rust = ["terra_texture_rs"]
+# Scientific data on relief (TerraTexture.scientific): xarray DataArrays,
+# Zarr / NetCDF stores, and vector masks (e.g. RGI glacier outlines).
+# Arrays and GeoTIFFs work with just the `raster` extra.
+science = [
+    "rasterio",
+    "xarray",
+    "rioxarray",
+    "zarr",
+    "geopandas",
+]
 # Full JSON-Schema validation of your own local STAC catalogs
 # (TerraTexture.local_stac). Built-in structural checks need neither.
 stac = [
