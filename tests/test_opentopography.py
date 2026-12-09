@@ -94,17 +94,17 @@ def _product(code: str, kind: str, dataset: str = "X") -> OTProduct:
 # ---------------------------------------------------------------------------
 
 def test_list_datasets_parses_recorded_catalog(catalog: Any) -> None:
-    """Every recorded collection parses, sorted by name, with its metadata."""
+    """Every openly licensed collection parses, sorted by name, with its metadata."""
     datasets = list_datasets()
 
-    assert [d.name for d in datasets] == [
-        "AK05_Pavlis", "AZ12_USFS", "GEBCOIceTopo", "SONOMA_LIDAR", "SRTM_GL1",
-    ]
+    # AZ12_USFS and SONOMA_LIDAR are "Not Provided", so they're left out.
+    assert [d.name for d in datasets] == ["AK05_Pavlis", "GEBCOIceTopo", "SRTM_GL1"]
     srtm = datasets[-1]
     assert srtm.title == "Shuttle Radar Topography Mission (SRTM GL1) Global 30m"
     assert srtm.ot_id == "OTSRTM.082015.4326.1"
     assert srtm.epsg_hint == 4326
-    assert srtm.doi and srtm.citation and srtm.license
+    assert srtm.doi and srtm.citation
+    assert srtm.license == "Public domain (NASA)" and srtm.is_open  # catalog says "Not Provided"
     assert srtm.landing_page.startswith("https://portal.opentopography.org/raster")
     assert srtm.product_urls == (f"{_STAC}items/SRTM_GL1_srtm.json",)
 
@@ -139,7 +139,7 @@ def test_list_datasets_skips_broken_collection(
     with caplog.at_level(logging.WARNING):
         names = [d.name for d in list_datasets()]
 
-    assert len(names) == 5
+    assert len(names) == 3
     assert "GONE_collection.json" in caplog.text
     assert "no usable extent" in caplog.text
 
@@ -201,15 +201,109 @@ def test_get_dataset_unknown_suggests_close_names(catalog: Any) -> None:
 
 def test_get_dataset_unknown_without_suggestions(catalog: Any) -> None:
     """With nothing close, the message still points at list_datasets()."""
-    with pytest.raises(ValueError, match=r"No OpenTopography dataset matches 'zzzz'\. See list_datasets\(\) for all 5"):
+    with pytest.raises(ValueError, match=r"No OpenTopography dataset matches 'zzzz'\. See list_datasets\(\) for all 3"):
         get_dataset("zzzz")
+
+
+# ---------------------------------------------------------------------------
+# Open licences only
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("license, is_open", [
+    ("CC BY 4.0", True),
+    ("CC-BY-SA 4.0", True),
+    ("CC0 1.0", True),
+    ("Public domain (USGS)", True),
+    ("Open Government Licence - Canada", True),
+    ("EOSDIS Data Use Policy", True),
+    ("© DLR e.V. 2010-2014 ... provided under COPERNICUS by the European Union and ESA", True),
+    ("Not Provided", False),
+    ("", False),
+    ("unknown", False),
+    ("JAXA terms of use", False),
+])
+def test_is_open_license(license: str, is_open: bool) -> None:
+    assert ot.is_open_license(license) is is_open
+
+
+@pytest.mark.parametrize("name", ["SONOMA_LIDAR", "AZ12_USFS"])
+def test_unlicensed_datasets_are_blocked(catalog: Any, name: str) -> None:
+    """get_dataset, list_products and fetch_dem all refuse non-open data."""
+    for call in (lambda: get_dataset(name), lambda: list_products(name),
+                 lambda: ot.fetch_dem(name, (-121.8, 36.5, -121.6, 36.7))):
+        with pytest.raises(ot.NotOpenDataError, match="not openly licensed"):
+            call()
+
+
+def test_unlicensed_dataset_object_is_blocked() -> None:
+    """Passing an OTDataset doesn't bypass the check."""
+    dataset = OTDataset(
+        name="X", title="X", ot_id="x", bbox=(0, 0, 1, 1), license="Not Provided", doi=None,
+        citation=None, url="https://x", landing_page=None, product_urls=(),
+    )
+    with pytest.raises(ot.NotOpenDataError):
+        get_dataset(dataset)
+
+
+def test_license_override_opens_nasa_data(catalog: Any) -> None:
+    srtm = get_dataset("SRTM_GL1")
+    assert srtm.license == "Public domain (NASA)"
+    assert srtm.attribution == "NASA SRTM GL1, via OpenTopography"
+
+
+def test_free_to_use_terms_count_as_open() -> None:
+    """AW3D30 has no open licence, but JAXA's free-to-use terms are recorded."""
+    aw3d30 = OTDataset(
+        name="AW3D30", title="ALOS World 3D - 30m", ot_id="x", bbox=(0, 0, 1, 1),
+        license=ot.LICENSE_OVERRIDES["AW3D30"], doi=None, citation=None, url="https://x",
+        landing_page=None, product_urls=(),
+    )
+    assert not ot.is_open_license(aw3d30.license)
+    assert aw3d30.is_open
+    assert get_dataset(aw3d30) is aw3d30
+    assert aw3d30.attribution.startswith("\u00a9JAXA")
+
+
+def test_default_attribution_names_dataset_and_licence() -> None:
+    dataset = OTDataset(
+        name="AK05_Pavlis", title="t", ot_id="x", bbox=(0, 0, 1, 1), license="CC BY 4.0", doi=None,
+        citation=None, url="https://x", landing_page=None, product_urls=(),
+    )
+    assert dataset.attribution == "AK05_Pavlis, via OpenTopography (CC BY 4.0)"
+
+
+def test_license_status_and_catalog_transparency(catalog: Any) -> None:
+    """Each dataset records how it was classified and what the catalog said."""
+    overview = {ds.name: (ds, products) for ds, products in ot.catalog_overview()}
+
+    assert set(overview) == {"AK05_Pavlis", "AZ12_USFS", "GEBCOIceTopo", "SONOMA_LIDAR", "SRTM_GL1"}
+    assert overview["AK05_Pavlis"][0].license_status == "open"
+    assert overview["SONOMA_LIDAR"][0].license_status == "blocked"
+    srtm = overview["SRTM_GL1"][0]
+    assert srtm.license_status == "publisher-open"
+    assert srtm.catalog_license == "Not Provided" and srtm.license == "Public domain (NASA)"
+    assert ("National Center for Airborne Laser Mapping", "Collector") in overview["AK05_Pavlis"][0].providers
+    assert all(name != "OpenTopography" for ds, _ in overview.values() for name, _ in ds.providers)
+    assert len(overview["SONOMA_LIDAR"][1]) == 8  # blocked datasets still list their products
+
+
+def test_jaxa_terms_are_free_to_use_status() -> None:
+    dataset = OTDataset(
+        name="AW3D30", title="t", ot_id="x", bbox=(0, 0, 1, 1), license=ot.LICENSE_OVERRIDES["AW3D30"],
+        doi=None, citation=None, url="https://x", landing_page=None, product_urls=(),
+    )
+    assert dataset.license_status == "free-to-use"
+
+
+def test_copernicus_attribution_is_the_required_notice() -> None:
+    assert "provided under COPERNICUS by the European Union and ESA" in ot.ATTRIBUTION_OVERRIDES["COP30"]
 
 
 # ---------------------------------------------------------------------------
 # list_products
 # ---------------------------------------------------------------------------
 
-def test_list_products_classifies_every_sonoma_variant(catalog: Any) -> None:
+def test_list_products_classifies_every_sonoma_variant(catalog: Any, licensed_fixtures: None) -> None:
     """Codes, kinds, formats and tile counts come out right for all 8 variants."""
     products = {p.code: p for p in list_products("SONOMA_LIDAR")}
 
@@ -257,7 +351,7 @@ def test_list_products_dataset_without_items(catalog: Any) -> None:
 # select_product
 # ---------------------------------------------------------------------------
 
-def test_select_auto_prefers_bare_earth(catalog: Any) -> None:
+def test_select_auto_prefers_bare_earth(catalog: Any, licensed_fixtures: None) -> None:
     """With be, hb and hh available, auto picks be."""
     assert select_product(list_products("SONOMA_LIDAR")).code == "be"
     assert select_product(list_products("AK05_Pavlis")).code == "be"
@@ -317,7 +411,7 @@ def test_classify(code: str, title: str, expected: str) -> None:
     assert _classify(code, title) == expected
 
 
-def test_product_intersects_uses_real_footprint(catalog: Any) -> None:
+def test_product_intersects_uses_real_footprint(catalog: Any, licensed_fixtures: None) -> None:
     """A box inside the bbox but in an unsurveyed gap is not covered."""
     be = select_product(list_products("AZ12_USFS"), "be")
 

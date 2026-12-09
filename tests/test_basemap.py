@@ -584,19 +584,47 @@ def test_show_calls_plt_show(services: SimpleNamespace) -> None:
 
 
 def test_attribution_is_drawn(services: SimpleNamespace) -> None:
-    """The provider's attribution appears on the axes when non-empty."""
-    _fig, ax, _layers = _run()
+    """The provider's credit and the elevation data's credit appear together."""
+    _fig, ax, layers = _run()
 
-    assert [t.get_text() for t in ax.texts] == ["(c) Fake Imagery"]
+    expected = "(c) Fake Imagery | Elevation: ArcticDEM, Polar Geospatial Center (CC BY 4.0)"
+    assert [t.get_text() for t in ax.texts] == [expected]
+    assert layers["dem_attribution"] == "ArcticDEM, Polar Geospatial Center (CC BY 4.0)"
 
 
-def test_empty_attribution_is_not_drawn(services: SimpleNamespace) -> None:
-    """No text box is added for a provider without attribution."""
+def test_empty_imagery_attribution_keeps_elevation_credit(services: SimpleNamespace) -> None:
+    """A provider without attribution still gets the DEM's credit drawn."""
     provider = SimpleNamespace(name="Bare", attribution="")
 
     _fig, ax, _layers = _run(source=provider)
 
+    assert [t.get_text() for t in ax.texts] == ["Elevation: ArcticDEM, Polar Geospatial Center (CC BY 4.0)"]
+
+
+def test_dem_file_credit_tag_is_drawn(services: SimpleNamespace, tmp_path: Path) -> None:
+    """The attribution tag TerraTexture writes into a DEM ends up on the map."""
+    import rasterio
+
+    from TerraTexture.io import dem_credit_tags
+
+    path = _write_dem(tmp_path / "dem.tif")
+    with rasterio.open(path, "r+") as dst:
+        dst.update_tags(**dem_credit_tags("CC BY 4.0", "Test Survey, via OpenTopography (CC BY 4.0)"))
+
+    _fig, ax, layers = _run(dem_path=str(path))
+
+    assert ax.texts[0].get_text() == "(c) Fake Imagery | Elevation: Test Survey, via OpenTopography (CC BY 4.0)"
+    assert layers["dem_attribution"] == "Test Survey, via OpenTopography (CC BY 4.0)"
+
+
+def test_untagged_dem_file_has_no_elevation_credit(services: SimpleNamespace, tmp_path: Path) -> None:
+    """A DEM without credit tags adds nothing; an empty provider credit draws no box."""
+    path = _write_dem(tmp_path / "dem.tif")
+
+    _fig, ax, layers = _run(dem_path=str(path), source=SimpleNamespace(name="Bare", attribution=""))
+
     assert len(ax.texts) == 0
+    assert layers["dem_attribution"] is None
 
 
 def test_tile_cache_dir_is_created_and_set(

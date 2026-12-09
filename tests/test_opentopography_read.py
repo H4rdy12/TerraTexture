@@ -514,7 +514,7 @@ def test_mask_invalid_handles_int_nodata() -> None:
 # ---------------------------------------------------------------------------
 
 def test_esri_grid_product_merges_hdr_adf_paths(
-    catalog: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    catalog: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, licensed_fixtures: None,
 ) -> None:
     """Grids are opened via <grid dir>/hdr.adf, not the wildcard VRT, with a speed warning."""
     be = select_product(list_products("SONOMA_LIDAR"), "be")
@@ -550,7 +550,7 @@ def test_esri_grid_product_merges_hdr_adf_paths(
 # CLI
 # ---------------------------------------------------------------------------
 
-def test_cli_list_and_products(catalog: Any, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_list_and_products(catalog: Any, capsys: pytest.CaptureFixture[str], licensed_fixtures: None) -> None:
     """`ot list --aoi` and `ot products` print datasets and variants."""
     from TerraTexture.cli import main
 
@@ -576,6 +576,8 @@ def test_cli_fetch_writes_tagged_geotiff(catalog: Any, tmp_path: Path, capsys: p
         data, tags = src.read(1), src.tags()
     assert data.shape == (6, 6) and np.all(data == 100.0)
     assert tags["OT_DATASET"] == "LOCAL" and tags["OT_PRODUCT"] == "be"
+    assert tags["TT_DEM_LICENSE"] == "CC BY 4.0"
+    assert tags["TT_DEM_ATTRIBUTION"] == "LOCAL, via OpenTopography (CC BY 4.0)"
     assert tags["VERTICAL_UNITS"] == "US survey foot" and tags["VERTICAL_UNITS_INFERRED"] == "True"
     assert "elevations in US survey foot (inferred)" in capsys.readouterr().out
 
