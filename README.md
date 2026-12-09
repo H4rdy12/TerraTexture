@@ -285,7 +285,7 @@ from TerraTexture.basemap import plot_dem_basemap_luminosity_relief
 
 fig, ax, layers = plot_dem_basemap_luminosity_relief(
     dem_path="path/to/15_44_32m_v4.1.tar.gz",   # ArcticDEM mosaic tile, or any GeoTIFF
-    out_png="relief.png",
+    out_fig="relief.png",
 )
 
 # or, without any local file, straight from PGC's public STAC API --
@@ -294,7 +294,7 @@ fig, ax, layers = plot_dem_basemap_luminosity_relief(
     aoi_bounds=(-45, 68, -43, 69),   # lon/lat, covers part of Greenland
     dem_product="arcticdem",   # or "rema" for Antarctica
     arcticdem_resolution=32,
-    out_png="relief.png",
+    out_fig="relief.png",
 )
 
 # aoi_bounds_crs and target_crs are independent -- pass bounds in
@@ -306,7 +306,7 @@ fig, ax, layers = plot_dem_basemap_luminosity_relief(
     target_crs="EPSG:3413",
     dem_product="arcticdem",
     arcticdem_resolution=32,
-    out_png="relief.png",
+    out_fig="relief.png",
 )
 ```
 
@@ -328,7 +328,7 @@ fig, ax, layers = plot_dem_basemap_luminosity_relief(
     zoom=12,                                       # int, or "auto" (default)
     azimuth=225,                                   # sun direction, degrees (default 315 = NW)
     altitude=30,                                   # sun elevation, degrees (default 45)
-    out_png="relief.png",
+    out_fig="relief.png",
 )
 ```
 
