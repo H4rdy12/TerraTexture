@@ -435,6 +435,94 @@ def test_mosaic_clipped_to_bounds(adjacent_tiles: tuple[Path, Path]) -> None:
     np.testing.assert_allclose(dem[:, 2:], 2.0)
 
 
+def test_mosaic_single_tile(adjacent_tiles: tuple[Path, Path]) -> None:
+    """One tile goes through the same path: nodata -> NaN, CRS kept."""
+    dem, cellsize, transform, crs = load_dem_mosaic([adjacent_tiles[0]])
+
+    assert dem.shape == (10, 10)
+    assert cellsize == 1.0
+    assert str(crs).upper() == _TEST_CRS
+    assert np.all(np.isnan(dem[:2, :2]))
+    np.testing.assert_allclose(dem[5:, :], 1.0)
+
+
+def test_mosaic_single_tile_clipped_to_bounds(
+    adjacent_tiles: tuple[Path, Path],
+) -> None:
+    """Regression: an AOI inside one tile no longer needs a second tile."""
+    dem, _, transform, _ = load_dem_mosaic(
+        [adjacent_tiles[1]], bounds=(12.0, 2.0, 15.0, 8.0), bounds_crs=_TEST_CRS,
+    )
+
+    assert dem.shape == (6, 3)
+    assert transform.c == pytest.approx(12.0)
+    np.testing.assert_allclose(dem, 2.0)
+
+
+@pytest.mark.parametrize("bounds", [None, (2.0, 2.0, 8.0, 8.0)])
+def test_mosaic_float32_min_nodata(tmp_path: Path, bounds: tuple[float, ...] | None) -> None:
+    """
+    Regression: float32-min nodata (common in lidar) no longer zeroes the mosaic.
+
+    rasterio.merge rejected -3.4028234663852886e+38 as "not safely
+    representable" in float32 and returned all zeros.
+    """
+    sentinel = -3.4028234663852886e38
+    dem = np.arange(100, dtype=np.float32).reshape(10, 10) + 100.0
+    dem[0, 0] = sentinel
+    path = tmp_path / "lidar_dem.tif"
+    _write_geotiff(path, dem, nodata=sentinel)
+
+    out, *_ = load_dem_mosaic([path], bounds=bounds, bounds_crs=_TEST_CRS)
+
+    valid = out[np.isfinite(out)]
+    assert valid.min() >= 100.0 and valid.max() <= 199.0
+    if bounds is None:
+        assert np.isnan(out[0, 0]) and np.isfinite(out).sum() == 99
+
+
+def test_mosaic_gdal_env_reaches_tile_opens(
+    adjacent_tiles: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """gdal_env options are in effect inside the worker threads that open tiles."""
+    from rasterio.env import getenv
+
+    import TerraTexture.io as io_module
+
+    seen: list[str | None] = []
+    real_open = io_module._open_raster_sync
+
+    def _spy(path: Any, prefer_s3: bool = False) -> Any:
+        seen.append(getenv().get("GDAL_DISABLE_READDIR_ON_OPEN"))
+        return real_open(path, prefer_s3=prefer_s3)
+
+    monkeypatch.setattr(io_module, "_open_raster_sync", _spy)
+    load_dem_mosaic(list(adjacent_tiles), gdal_env={"GDAL_DISABLE_READDIR_ON_OPEN": "TRUE"})
+
+    assert seen == ["TRUE", "TRUE"]
+
+
+@pytest.mark.parametrize("bounds", [None, (5.0, 2.0, 15.0, 8.0)])
+def test_mosaic_float_and_integer_tiles(tmp_path: Path, bounds: tuple[float, ...] | None) -> None:
+    """
+    Regression: an integer tile in a float mosaic no longer crashes.
+
+    The NaN fill used for float mosaics can't be stored in a uint8 tile
+    ("Cannot convert fill_value nan to dtype uint8"; seen on
+    OpenTopography's MI09_Hardiman). Integer tiles are promoted instead,
+    and the result stays float32.
+    """
+    float_tile = np.full((10, 10), 100.5, dtype=np.float32)
+    int_tile = np.full((10, 10), 7, dtype=np.uint8)
+    _write_geotiff(tmp_path / "f.tif", float_tile, nodata=-9999.0, origin_x=0.0)
+    _write_geotiff(tmp_path / "u.tif", int_tile, nodata=255, origin_x=10.0)
+
+    dem, *_ = load_dem_mosaic([tmp_path / "f.tif", tmp_path / "u.tif"], bounds=bounds, bounds_crs=_TEST_CRS)
+
+    assert dem.dtype == np.float32
+    assert set(np.unique(dem[np.isfinite(dem)])) == {np.float32(100.5), np.float32(7.0)}
+
+
 def test_mosaic_accepts_archives_and_paths(
     tmp_path: Path, adjacent_tiles: tuple[Path, Path],
 ) -> None:
@@ -482,10 +570,10 @@ def test_mosaic_rejects_single_pathlib_path(tmp_path: Path) -> None:
         load_dem_mosaic(tmp_path / "tile_dem.tif")
 
 
-def test_mosaic_needs_two_paths(adjacent_tiles: tuple[Path, Path]) -> None:
-    """A one-element list raises ValueError."""
-    with pytest.raises(ValueError, match="at least two"):
-        load_dem_mosaic([adjacent_tiles[0]])
+def test_mosaic_rejects_empty_list() -> None:
+    """An empty list raises ValueError."""
+    with pytest.raises(ValueError, match="at least one"):
+        load_dem_mosaic([])
 
 
 @pytest.mark.parametrize(

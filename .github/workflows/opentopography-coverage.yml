@@ -1,0 +1,107 @@
+# Checks TerraTexture.opentopography against OpenTopography's *live*
+# catalog, so new datasets, product variants or file formats the module
+# doesn't handle are caught soon after they're published -- without
+# re-reading the ~550 products that are already known to work.
+#
+# Schedule (see scripts/check_opentopography_coverage.py for the modes):
+#   weekly   --read new     structure pass (~10 s, metadata only) + read
+#                           only products that are new or changed since
+#                           they last passed. Usually zero reads: ~1-2 min.
+#   monthly  --read sample  + a stratified read sample (every format x
+#                           kind), as a broader canary: ~5-10 min.
+#   manual   any mode; `all` reads every product (1-2+ hours) -- use
+#            before a release, not on a schedule.
+#
+# "Already checked" lives in a manifest of product fingerprints. It is
+# kept in the Actions cache between runs; if the cache has expired, the
+# committed baseline (scripts/opentopography_manifest.json, from a
+# verified full run) is used instead, so at worst products added since
+# the baseline are re-read. Products that fail aren't recorded, so they
+# keep failing the run until fixed.
+#
+# Not part of the required `checks` workflow: it depends on a third-party
+# service being up.
+name: opentopography-coverage
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"   # weekly, Mondays 06:00 UTC: new/changed products only
+    - cron: "0 7 1 * *"   # monthly, 1st 07:00 UTC: stratified sample
+  workflow_dispatch:
+    inputs:
+      read:
+        description: "Read mode"
+        type: choice
+        options: [new, sample, none, all]
+        default: new
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: opentopography-coverage   # never two runs updating the manifest at once
+  cancel-in-progress: false
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      # Monthly cron -> sample; weekly cron -> new; manual -> the chosen mode.
+      READ_MODE: ${{ inputs.read || (github.event.schedule == '0 7 1 * *' && 'sample') || 'new' }}
+      MANIFEST: .opentopography-manifest.json
+      TERRATEXTURE_CACHE_DIR: ""   # always check the live catalog
+      PYTHONUNBUFFERED: "1"        # stream per-product progress into the log
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --extra raster
+
+      - name: Restore manifest of checked products
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.MANIFEST }}
+          key: ot-manifest-${{ github.run_id }}
+          restore-keys: ot-manifest-
+
+      - name: Fall back to the committed baseline
+        run: |
+          if [ ! -f "$MANIFEST" ]; then
+            echo "No cached manifest; starting from scripts/opentopography_manifest.json"
+            cp scripts/opentopography_manifest.json "$MANIFEST"
+          fi
+
+      - name: Check coverage
+        run: >
+          uv run python scripts/check_opentopography_coverage.py
+          --read "$READ_MODE" --manifest "$MANIFEST" --workers 8
+          --report-json coverage.json --report-md coverage.md
+
+      - name: Save manifest
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.MANIFEST }}
+          key: ot-manifest-${{ github.run_id }}
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f coverage.md ]; then cat coverage.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opentopography-coverage
+          path: |
+            coverage.json
+            coverage.md
+            ${{ env.MANIFEST }}
+          if-no-files-found: ignore

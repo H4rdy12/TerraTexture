@@ -128,10 +128,10 @@ ArcticDEM and REMA are published by PGC under **CC BY 4.0** with a
 required [acknowledgement policy](https://www.pgc.umn.edu/guides/user-services/acknowledgement-policy/)
 — if you use real data fetched via `arcticdem_mosaic()`/`rema_mosaic()`
 in a publication, report, or map, you must cite PGC per their policy,
-not just this tool. OpenTopography datasets carry their own per-collection
-licensing and citation requirements (visible in each collection's STAC
-metadata via `describe_stac_collection()`) — check before publishing
-results derived from `opentopography_mosaic()`.
+not just this tool. OpenTopography datasets carry their own per-dataset
+licensing and citation requirements (`OTDataset.license`, `.citation`,
+`.doi`; also written into GeoTIFFs from `terratexture ot fetch`) — check
+them before publishing results derived from `opentopography.fetch_dem()`.
 ```python
 from TerraTexture.sources import arcticdem_mosaic, rema_mosaic
 
@@ -151,41 +151,108 @@ dem, cellsize, transform, crs = rema_mosaic(
 uses the same functions under the hood -- see "Draping relief over
 basemap imagery" below.
 
-### OpenTopography: static catalog, choosing from a large collection
+### OpenTopography: every dataset, every product variant
 
-OpenTopography publishes a much larger, more heterogeneous set of raster
-DEM datasets (global products like SRTM/COP30/NASADEM alongside many
-regional lidar-derived DEMs) as a **static** STAC catalog with no search
-endpoint at all (`https://portal.opentopography.org/stac/raster_catalog.json`).
-`list_stac_collections()` crawls its root Catalog for the available
-Collections (datasets) so you can pick one; `stac_collection_items()`
-then fetches that Collection's items and filters them by bbox
-intersection client-side, since the server can't do it for you. The
-workflow is "list what's available, then fetch from whichever one you
-pick":
+OpenTopography publishes ~280 raster datasets -- global products (SRTM,
+COP30, NASADEM, GEBCO, ...) and hundreds of regional lidar surveys -- as
+a static STAC catalog (`https://portal.opentopography.org/stac/raster_catalog.json`).
+`TerraTexture.opentopography` is built around how that catalog is
+actually organised:
+
+```
+dataset (collection)  ->  product variants (items)       ->  tiles + a GDAL .vrt mosaic
+SONOMA_LIDAR              be  bare-earth DTM                  ESRI grids
+                          hh  highest-hit DSM
+                          hb  hydro-flattened DTM
+                          ia / in / iv  intensity        (not elevation)
+                          cd / vh       canopy           (not elevation)
+```
+
+The workflow is "what covers my area -> which variants -> fetch":
 
 ```python
-from TerraTexture.sources import list_stac_collections, opentopography_mosaic, OT_STAC_ROOT
+from TerraTexture import opentopography as ot
 
-for collection in list_stac_collections(OT_STAC_ROOT):
-    print(collection["id"])
+aoi = (-121.8, 36.5, -121.6, 36.7)              # lon/lat
+for ds in ot.list_datasets(aoi=aoi):            # datasets whose extent covers it
+    print(ds.name, "-", ds.title, f"[{ds.license}]")
 
-dem, cellsize, transform, crs = opentopography_mosaic(
-    "SRTM GL1",                      # collection id from the list above
-    bounds=(-121.8, 36.5, -121.6, 36.7),  # (min_lon, min_lat, max_lon, max_lat)
-)
+for p in ot.list_products("SONOMA_LIDAR"):      # variants: code, kind, file format
+    print(p.code, p.kind, p.file_format, p.is_elevation)
+
+result = ot.fetch_dem("SRTM_GL1", aoi)          # product="auto": DTM > DEM > DSM
+dem, cellsize, transform, crs = result          # unpacks like load_dem_mosaic()
+print(result.horizontal_units, result.vertical_units, result.cellsize_m)
+print(result.dataset.citation, result.dataset.doi)
 ```
 
-Or via the CLI:
+What `fetch_dem` handles for you:
+
+- **Coverage.** The AOI is checked against the dataset extent, then the
+  product's *real footprint polygon* (lidar surveys follow rivers and
+  flight lines, so their bboxes are mostly empty), then each tile's bbox.
+  Each failure is a specific error rather than an all-NaN array.
+- **Every tile format in the catalog.** Cloud Optimized GeoTIFF (most
+  products) is read through the product's VRT in one windowed read,
+  whether the AOI touches 1 tile or 15,000. ESRI grids (`.adf`), ESRI
+  float grids (`.flt`), ERDAS Imagine (`.img`), ASCII grids (`.asc`) and
+  `.grd` are supported too -- correct, but slower (tens of seconds to a
+  few minutes for a small AOI), since none of them is cloud-optimised.
+- **Nodata.** Declared nodata and float sentinels (`±3.4e38`, `1.7e38`)
+  become `NaN`.
+- **Units are declared, not converted.** `horizontal_units` comes from
+  the CRS (`metre`, `US survey foot`, `degree`). No product declares its
+  vertical units, so `vertical_units` is inferred (the horizontal unit
+  for projected data, metres for lon/lat) and flagged with
+  `vertical_units_inferred`; you get a warning when that isn't metres.
+  `cellsize_m` is the pixel size in metres, including for lon/lat
+  products -- use it for slope/curvature.
+
+Catalog JSON is cached for 7 days under `~/.cache/terratexture/opentopography`
+(override with `TERRATEXTURE_CACHE_DIR`, `""` to disable; `refresh=True`
+to bypass), so browsing the catalog is only slow the first time.
+
+Via the CLI (`ot` is short for `opentopography`):
 
 ```bash
-terratexture opentopography list
-terratexture opentopography fetch "SRTM GL1" -121.8 36.5 -121.6 36.7 --out srtm.tif
+terratexture ot list --aoi -121.8 36.5 -121.6 36.7   # what covers this area?
+terratexture ot products SONOMA_LIDAR                 # its variants
+terratexture ot fetch SRTM_GL1 -121.8 36.5 -121.6 36.7 --out srtm.tif
+terratexture ot fetch SONOMA_LIDAR -122.715 38.435 -122.705 38.445 --product hh --out dsm.tif
 ```
 
-`asset_key` (default `"data"`) controls which item asset is treated as
-the DEM -- if it's wrong for a given collection, you'll get a `KeyError`
-listing that collection's actual asset keys, so it's self-correcting.
+The GeoTIFF written by `fetch` is tagged with the dataset, product,
+license, DOI, citation and vertical units.
+
+#### Checking coverage of the whole catalog
+
+`scripts/check_opentopography_coverage.py` checks the module against the
+*live* catalog. Its structure pass validates every collection and item
+against the assumptions above (new product codes, file formats, schema
+fields...) in ~10 seconds without reading any rasters; its read pass
+reads a real AOI, inside the surveyed footprint, from each chosen
+product.
+
+Re-reading ~550 known-good products every time would be slow and hard on
+OpenTopography's servers, so routine checks are **incremental**: a
+manifest records a fingerprint (tiles, VRT, footprint) of every product
+that has read successfully, and `--read new` only reads products that
+are new or have changed since. Failures aren't recorded, so they're
+retried until fixed.
+
+```bash
+# routine: structure + only new/changed products (usually none)
+uv run python scripts/check_opentopography_coverage.py --read new \
+    --manifest scripts/opentopography_manifest.json
+
+uv run python scripts/check_opentopography_coverage.py --read sample   # one read per format x kind
+uv run python scripts/check_opentopography_coverage.py --read all      # every product: hours, before a release
+```
+
+A GitHub Action (`.github/workflows/opentopography-coverage.yml`) runs
+`--read new` weekly and `--read sample` monthly, keeping the manifest in
+the Actions cache (falling back to the committed baseline,
+`scripts/opentopography_manifest.json`, from a verified full run).
 
 ## Quickstart
 
@@ -207,8 +274,8 @@ Or via the CLI:
 uv run terratexture curvature                       # synthetic demo DEM
 uv run terratexture curvature path/to/dem.tif --out relief.png
 uv run terratexture basemap path/to/arcticdem_tile.tar.gz --out relief.png
-uv run terratexture opentopography list             # browse available datasets
-uv run terratexture opentopography fetch "SRTM GL1" -121.8 36.5 -121.6 36.7 --out srtm.tif
+uv run terratexture ot list --aoi -121.8 36.5 -121.6 36.7   # OpenTopography datasets here
+uv run terratexture ot fetch SRTM_GL1 -121.8 36.5 -121.6 36.7 --out srtm.tif
 ```
 
 ## Draping relief over basemap imagery

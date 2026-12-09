@@ -18,7 +18,7 @@ Supported inputs:
 Public API:
 
 - :func:`load_dem` -- load one DEM, a mosaic, or the synthetic demo DEM.
-- :func:`load_dem_mosaic` -- merge two or more tiles, optionally clipped
+- :func:`load_dem_mosaic` -- merge one or more tiles, optionally clipped
   to an area of interest, with concurrent tile opens and window reads.
 - :class:`DEMReadError` -- raised when a raster cannot be opened, read,
   reprojected or merged.
@@ -277,7 +277,10 @@ def _https_s3_url_to_vsis3(url: str) -> str:
     return url
 
 
-def _in_gdal_s3_env(func: Callable[..., _T]) -> Callable[..., _T]:
+def _in_gdal_s3_env(
+    func: Callable[..., _T],
+    env: dict[str, str] | None = None,
+) -> Callable[..., _T]:
     """
     Wrap ``func`` so it runs inside a ``rasterio.Env`` with S3 settings.
 
@@ -289,6 +292,8 @@ def _in_gdal_s3_env(func: Callable[..., _T]) -> Callable[..., _T]:
 
     Args:
         func (Callable[..., _T]): Function to run inside the environment.
+        env (dict[str, str] | None): GDAL options to use instead of
+            :data:`_GDAL_REMOTE_ENV`.
 
     Returns:
         Callable[..., _T]: Wrapped function with the same signature.
@@ -298,7 +303,7 @@ def _in_gdal_s3_env(func: Callable[..., _T]) -> Callable[..., _T]:
         import rasterio
 
         # with rasterio.Env(**_GDAL_S3_ENV):
-        with rasterio.Env(**_GDAL_REMOTE_ENV):
+        with rasterio.Env(**(env if env is not None else _GDAL_REMOTE_ENV)):
             return func(*args, **kwargs)
 
     return wrapper
@@ -559,8 +564,20 @@ def _read_window_to_memory(
     from rasterio.io import MemoryFile
 
     fill_value = nodata if nodata is not None else 0
+    # A NaN fill can't be stored in an integer tile (a uint8 grid mixed
+    # into a float product), so such tiles are promoted to float32.
+    nan_fill = isinstance(fill_value, float) and math.isnan(fill_value)
+    promote = nan_fill and not np.issubdtype(np.dtype(src.dtypes[0]), np.floating)
     try:
-        data = src.read(window=window, boundless=True, fill_value=fill_value)
+        # masked=True so the source's own nodata mask decides validity,
+        # even when ``nodata`` (e.g. NaN) differs from its declared value.
+        masked = src.read(
+            window=window, boundless=True, masked=True,
+            fill_value=None if promote else fill_value,
+        )
+        if promote:
+            masked = masked.astype(np.float32)
+        data = masked.filled(fill_value)
     except RasterioError as exc:
         raise DEMReadError(
             f"Windowed read of {src.name} failed: {exc}"
@@ -578,6 +595,8 @@ def _read_window_to_memory(
         "transform": src.window_transform(window),
         "count": data.shape[0],
     })
+    if promote:
+        profile["dtype"] = "float32"
     if nodata is not None:
         profile["nodata"] = nodata
 
@@ -740,13 +759,17 @@ def load_dem_mosaic(
     bounds: Sequence[float] | None = None,
     bounds_crs: CRSLike = "EPSG:4326",
     prefer_s3: bool = True,
+    gdal_env: dict[str, str] | None = None,
 ) -> tuple[npt.NDArray[np.float32], float, Affine, CRSLike | None]:
     """
-    Merge two or more DEM tiles into a single seamless array.
+    Merge one or more DEM tiles into a single seamless array.
 
     Typical use is stitching neighbouring ArcticDEM / REMA mosaic tiles.
     Any mix of plain rasters, remote COGs and ``.tar.gz`` / ``.tgz``
-    archives is accepted.
+    archives is accepted. A single tile is fine too: it goes through the
+    same clip / reproject / nodata handling, which makes this the one
+    loader to call when the number of tiles an AOI touches isn't known
+    in advance (e.g. a small AOI inside one tile of a tiled product).
 
     Processing steps::
 
@@ -766,7 +789,7 @@ def load_dem_mosaic(
     deliberately left sequential.
 
     Args:
-        paths (Sequence[RasterPath]): Two or more tile paths, URLs or
+        paths (Sequence[RasterPath]): One or more tile paths, URLs or
             archives. Order matters: where tiles overlap, the earliest
             valid pixel wins.
         target_crs (CRSLike | None): CRS to merge into. Defaults to the
@@ -782,6 +805,11 @@ def load_dem_mosaic(
             non-S3 hosts, so safe to leave on. Set ``False`` if ``/vsis3/``
             causes problems, e.g. an older GDAL without S3 support, or a
             network that allows HTTPS but blocks direct AWS access.
+        gdal_env (dict[str, str] | None): GDAL config options merged over
+            the defaults (:data:`_GDAL_REMOTE_ENV`) for every open and
+            read. E.g. ``{"GDAL_DISABLE_READDIR_ON_OPEN": "TRUE"}`` for
+            remote formats with sidecar files (``.flt`` + ``.hdr``),
+            which the default ``EMPTY_DIR`` hides from GDAL.
 
     Returns:
         tuple: A 4-tuple ``(dem, cellsize, transform, crs)``:
@@ -796,7 +824,7 @@ def load_dem_mosaic(
     Raises:
         TypeError: If ``paths`` is a single string / path rather than a
             sequence of them.
-        ValueError: If fewer than two paths are given, ``bounds`` is
+        ValueError: If ``paths`` is empty, ``bounds`` is
             malformed or cannot be reprojected, ``bounds`` is used with
             tiles that have no CRS, or an archive contains no TIFF.
         DEMReadError: If any tile cannot be opened, reprojected or read,
@@ -828,20 +856,21 @@ def load_dem_mosaic(
             f"path {paths!r}; use load_dem() for one tile"
         )
     paths = list(paths)
-    if len(paths) < 2:
-        raise ValueError("load_dem_mosaic needs at least two tile paths")
+    if not paths:
+        raise ValueError("load_dem_mosaic needs at least one tile path")
     if bounds is not None:
         bounds = _validate_bounds(bounds)
 
     labels = [str(p) for p in paths]
+    env = {**_GDAL_REMOTE_ENV, **(gdal_env or {})}
     open_tile = _in_gdal_s3_env(
-        functools.partial(_open_raster_sync, prefer_s3=prefer_s3)
+        functools.partial(_open_raster_sync, prefer_s3=prefer_s3), env
     )
 
     # AWS_NO_SIGN_REQUEST is harmless when nothing is rewritten to
     # /vsis3/: it only affects GDAL's S3 driver.
     # with rasterio.Env(**_GDAL_S3_ENV), ExitStack() as stack:
-    with rasterio.Env(**_GDAL_REMOTE_ENV), ExitStack() as stack:
+    with rasterio.Env(**env), ExitStack() as stack:
         srcs = _map_datasets_concurrently(open_tile, paths, labels, stack)
 
         if target_crs is None:
@@ -859,6 +888,15 @@ def load_dem_mosaic(
             ]
 
         nodata = aligned[0].nodata
+        # Float tiles merge with NaN as the nodata value. A declared
+        # sentinel equal to float32's minimum (-3.4028234663852886e+38,
+        # common in lidar exports) fails rasterio.merge's "safely
+        # representable" check, and the merge then silently returned
+        # all zeros. Each tile's own nodata mask still decides which
+        # pixels are valid.
+        merge_nodata = nodata
+        if np.issubdtype(np.dtype(aligned[0].dtypes[0]), np.floating):
+            merge_nodata = np.nan
 
         merge_bounds = None
         if bounds is not None:
@@ -884,7 +922,8 @@ def load_dem_mosaic(
             # tile's window concurrently and hand merge() RAM-resident
             # copies instead.
             prefetch = _in_gdal_s3_env(
-                lambda pair: _read_window_to_memory(pair[0], pair[1], nodata)
+                lambda pair: _read_window_to_memory(pair[0], pair[1], merge_nodata),
+                env,
             )
             windows = [
                 window_from_bounds(*merge_bounds, transform=src.transform)
@@ -896,7 +935,8 @@ def load_dem_mosaic(
 
         try:
             mosaic, transform = rio_merge(
-                merge_sources, bounds=merge_bounds, nodata=nodata
+                merge_sources, bounds=merge_bounds, nodata=merge_nodata,
+                dtype="float32" if merge_nodata is not nodata else None,
             )
         except (RasterioError, ValueError) as exc:
             raise DEMReadError(
@@ -968,7 +1008,7 @@ def load_dem(
     Dispatch depends on ``path``:
 
     - A single path, URL or ``.tar.gz`` / ``.tgz`` archive: read band 1.
-    - A list or tuple of two or more paths: merged via
+    - A list or tuple of one or more paths: merged via
       :func:`load_dem_mosaic`. Its transform and CRS are dropped here for
       signature compatibility; call :func:`load_dem_mosaic` directly if
       you need them.
@@ -991,8 +1031,8 @@ def load_dem(
             CRS units (10.0 for the synthetic DEM).
 
     Raises:
-        ValueError: If ``shape`` is invalid, a mosaic has fewer than two
-            paths, or an archive contains no TIFF.
+        ValueError: If ``shape`` is invalid, a mosaic list is empty, or
+            an archive contains no TIFF.
         DEMReadError: If the raster, archive or mosaic cannot be read.
 
     Examples:
