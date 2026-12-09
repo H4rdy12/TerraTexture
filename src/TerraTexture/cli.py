@@ -9,6 +9,8 @@ Command-line entry point: `terratexture` / `python -m TerraTexture`.
 | `terratexture opentopography list [--aoi ...]` | list OpenTopography datasets (optionally covering an AOI) |
 | `terratexture opentopography products DATASET` | list a dataset's product variants (DTM, DSM, ...) |
 | `terratexture opentopography fetch DATASET ...` | read an AOI from a dataset into a GeoTIFF |
+| `terratexture stac validate CATALOG` | check a local STAC is valid and usable (exit 1 if not) |
+| `terratexture stac fetch CATALOG ...` | merge a local STAC's DEMs for an AOI into a GeoTIFF |
 
 `ot` is a short alias for `opentopography`.
 
@@ -78,6 +80,39 @@ def _run_opentopography(args):
         print(f"  cellsize {result.cellsize:g} {result.horizontal_units} (~{result.cellsize_m or float('nan'):.2f} m), "
               f"elevations in {result.vertical_units}{inferred}, crs {result.crs}")
         print(f"  license: {result.dataset.license}\n  cite: {result.dataset.citation}")
+
+
+def _write_geotiff(path, dem, transform, crs):
+    """Write a single-band float32 DEM to a GeoTIFF."""
+    import rasterio
+
+    with rasterio.Env(GDAL_NUM_THREADS="ALL_CPUS"):
+        with rasterio.open(
+            path, "w", driver="GTiff", height=dem.shape[0], width=dem.shape[1],
+            count=1, dtype=dem.dtype, crs=crs, transform=transform,
+        ) as dst:
+            dst.write(dem, 1)
+
+
+def _run_local_stac(args):
+    """Run a `stac` subcommand; returns the process exit code."""
+    from .local_stac import local_stac_dem, validate_local_stac
+
+    if args.stac_command == "validate":
+        report = validate_local_stac(
+            args.catalog, key_map=args.key_map, engine=args.engine, check_files=not args.no_file_check,
+        )
+        print(report.summary(max_examples=args.examples))
+        return 0 if report.ok else 1
+
+    bounds = (args.min_x, args.min_y, args.max_x, args.max_y)
+    dem, cellsize, transform, crs = local_stac_dem(
+        args.catalog, bounds, bbox_crs=args.bbox_crs, datetime=args.datetime, key_map=args.key_map,
+        target_crs=args.target_crs, on_invalid="skip" if args.skip_invalid else "raise",
+    )
+    _write_geotiff(args.out_tif, dem, transform, crs)
+    print(f"Saved merged DEM to {args.out_tif} (cellsize={cellsize}, crs={crs})")
+    return 0
 
 
 def main(argv=None):
@@ -163,6 +198,35 @@ def main(argv=None):
     pgc_fetch.add_argument("--out", dest="out_tif", default="pgc_dem.tif")
     pgc_fetch.add_argument("--max-items", type=int, default=None)
 
+    p_stac = sub.add_parser(
+        "stac", help="Validate and read your own local (static) STAC catalog of DEMs",
+    )
+    stac_sub = p_stac.add_subparsers(dest="stac_command", required=True)
+    key_map_help = "TOML/JSON file mapping your catalog's keys to TerraTexture's (see local_stac.StacKeyMap)."
+
+    stac_val = stac_sub.add_parser("validate", help="Check the catalog is valid STAC and has the keys we need")
+    stac_val.add_argument("catalog", help="catalog.json / collection.json, or a directory holding one.")
+    stac_val.add_argument("--key-map", default=None, help=key_map_help)
+    stac_val.add_argument(
+        "--engine", default="auto", choices=["auto", "builtin", "rustac", "stac-validator"],
+        help="JSON-Schema engine on top of the built-in checks (default: best installed).",
+    )
+    stac_val.add_argument("--no-file-check", action="store_true", help="Don't check asset files exist.")
+    stac_val.add_argument("--examples", type=int, default=3, help="Locations listed per issue (default 3).")
+
+    stac_fetch = stac_sub.add_parser("fetch", help="Merge the catalog's DEMs for an AOI into a GeoTIFF")
+    stac_fetch.add_argument("catalog", help="catalog.json / collection.json, or a directory holding one.")
+    stac_fetch.add_argument("min_x", type=float)
+    stac_fetch.add_argument("min_y", type=float)
+    stac_fetch.add_argument("max_x", type=float)
+    stac_fetch.add_argument("max_y", type=float)
+    stac_fetch.add_argument("--bbox-crs", default="EPSG:4326", help="CRS of the four bounds above.")
+    stac_fetch.add_argument("--datetime", default=None, help="e.g. 2010-01-01/2015-12-31 or 2018-01-01/..")
+    stac_fetch.add_argument("--key-map", default=None, help=key_map_help)
+    stac_fetch.add_argument("--target-crs", default=None, help="Output CRS (default: first strip's CRS).")
+    stac_fetch.add_argument("--skip-invalid", action="store_true", help="Drop invalid items instead of failing.")
+    stac_fetch.add_argument("--out", dest="out_tif", default="local_stac_dem.tif")
+
     args = parser.parse_args(argv)
 
     if args.command == "curvature":
@@ -197,6 +261,16 @@ def main(argv=None):
         except (ValueError, STACError, DEMReadError) as exc:
             # Expected, explained failures (unknown dataset, AOI outside
             # coverage, network down): one line, no traceback.
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+    elif args.command == "stac":
+        from .io import DEMReadError
+
+        try:
+            return _run_local_stac(args)
+        except (ValueError, OSError, ImportError, DEMReadError) as exc:
+            # StacValidationError is a ValueError; its message is the summary.
             print(f"error: {exc}", file=sys.stderr)
             return 2
 

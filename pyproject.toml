@@ -30,6 +30,16 @@ basemap = [
     "contextily",
 ]
 rust = ["terra_texture_rs"]
+# Full JSON-Schema validation of your own local STAC catalogs
+# (TerraTexture.local_stac). Built-in structural checks need neither.
+stac = [
+    "stac-validator",
+]
+# Same, with the Rust stac-rs validator (`rustac validate`): much faster
+# on catalogs with thousands of items.
+stac-rust = [
+    "rustac",
+]
 
 # ArcticDEM STAC querying additionally needs DEMSquad_STAC, which isn't on
 # PyPI -- install it manually and point demsquad_path= at its location.
