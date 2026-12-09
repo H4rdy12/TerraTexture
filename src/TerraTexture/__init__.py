@@ -80,6 +80,8 @@ touch a module that needs them.
   synthetic test data
 - `opentopography` -- every OpenTopography dataset and product variant:
   `list_datasets`, `list_products`, `fetch_dem`
+- `local_stac` -- your own static STAC of DEMs (e.g. MMASTER strips):
+  `validate_local_stac`, `local_stac_dem`, `StacKeyMap` to map your keys
 
 ### Basemaps and overlays (+ contextily)
 
@@ -105,6 +107,7 @@ if TYPE_CHECKING:  # Real imports for IDEs / type checkers only.
         cli,
         derivatives,
         io,
+        local_stac,
         opentopography,
         overlay,
         plotting,
@@ -125,6 +128,7 @@ __all__ = [
     "cli",
     "derivatives",
     "io",
+    "local_stac",
     "opentopography",
     "overlay",
     "plotting",

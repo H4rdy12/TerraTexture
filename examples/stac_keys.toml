@@ -1,0 +1,19 @@
+# Example key map for TerraTexture.local_stac: tells TerraTexture what
+# *your* STAC catalog calls the things it needs. Every value is the key as
+# named in your catalog. Only [assets] dem is required; delete the rest if
+# your catalog already uses the STAC-conventional names.
+#
+#   terratexture stac validate path/to/catalog.json --key-map examples/stac_keys.toml
+
+[assets]
+dem = "DEM"            # asset holding the elevation raster (default "dem")
+image = "V123"         # optional per-strip visual product, e.g. an MMASTER ortho image
+
+[properties]
+datetime = "datetime"  # acquisition time, ISO 8601 (default "datetime")
+epsg = "proj:epsg"     # EPSG code; optional per item, the raster's own CRS is used if absent
+required = []          # extra properties every item must carry, e.g. ["mmaster:version"]
+
+[order]
+by = "datetime"        # overlap priority: where strips overlap, the first valid pixel wins
+descending = true      # newest strip on top

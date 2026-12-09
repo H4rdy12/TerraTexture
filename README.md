@@ -254,6 +254,67 @@ A GitHub Action (`.github/workflows/opentopography-coverage.yml`) runs
 the Actions cache (falling back to the committed baseline,
 `scripts/opentopography_manifest.json`, from a verified full run).
 
+## Your own DEMs: local STAC catalogs
+
+If you produce your own DEMs -- ASTER strip DEMs from
+[MMASTER](https://github.com/luc-girod/MMASTER-workflows), drone
+surveys, in-house tile archives -- and catalogue them as a **static STAC
+on disk**, `TerraTexture.local_stac` reads them like any other source.
+Nothing is uploaded and no server is needed.
+
+Every catalog names things differently, so a small **key map** tells
+TerraTexture what *your* catalog calls the things it needs (see
+[`examples/stac_keys.toml`](examples/stac_keys.toml)):
+
+```toml
+[assets]
+dem = "DEM"            # asset holding the elevation raster
+image = "V123"         # optional per-strip visual product
+
+[order]
+by = "datetime"        # where strips overlap, the first valid pixel wins
+descending = true      # newest strip on top
+```
+
+Check the catalog before using it. Validation runs in two layers:
+
+1. **Is it STAC?** A built-in, offline structural check of the STAC core
+   fields, plus full JSON-Schema validation (core + extensions) when a
+   schema engine is installed: `rustac` (the Rust stac-rs validator,
+   fastest; `--extra stac-rust`) or `stac-valid`, formerly
+   `stac-validator` (`--extra stac`).
+2. **Is it usable here?** Every item needs the mapped DEM asset (and
+   the file must exist), a lon/lat bbox and any properties you mark as
+   `required`. A mapped key that no item uses gets a "did you mean?"
+   hint, so a typo in the key map is caught straight away.
+
+```bash
+terratexture stac validate ~/mmaster/catalog.json --key-map stac_keys.toml
+terratexture stac fetch ~/mmaster/catalog.json -50.3 69.0 -49.6 69.3 \
+    --key-map stac_keys.toml --datetime 2010-01-01/2015-12-31 --out strips.tif
+```
+
+```python
+from TerraTexture import local_stac
+
+report = local_stac.validate_local_stac("~/mmaster/catalog.json", key_map="stac_keys.toml")
+print(report.summary())          # repeated issues grouped, with counts
+
+dem, cellsize, transform, crs = local_stac.local_stac_dem(
+    "~/mmaster/catalog.json",
+    bounds=(-50.3, 69.0, -49.6, 69.3),
+    datetime="2010-01-01/2015-12-31",
+    key_map="stac_keys.toml",
+)
+
+# or hand the strips straight to the relief basemap
+paths = local_stac.local_stac_dem_paths(catalog, bounds=aoi, key_map="stac_keys.toml")
+plot_dem_basemap_luminosity_relief(dem_path=paths)
+```
+
+`local_stac_image_paths()` returns the per-strip visual products in the
+same priority order as the DEMs.
+
 ## Quickstart
 
 ```bash
