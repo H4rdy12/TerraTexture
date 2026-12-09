@@ -461,7 +461,72 @@ Give a list to mosaic several images: where they overlap, the first one
 wins, and a single stretch is shared across all of them so seams stay
 consistent.
 
+## Scientific data on relief
+
+`plot_scientific` puts a scientific dataset (elevation change, velocity,
+...) on the relief **without washing out its colormap**. Where the data
+has values, its colours *replace* the basemap imagery; terrain texture is
+then added as gentle lightening / darkening around each colour's own
+lightness, so a pale "no change" stays pale and a deep red stays deep
+red. Elsewhere you see the normal imagery-draped relief.
+
+The texture is stretched using each dataset's own pixels, so smooth ice
+keeps its flow bands and crevasses next to rugged bedrock instead of
+being flattened to grey.
+
+```python
+from TerraTexture.scientific import plot_scientific
+
+fig, ax, layers = plot_scientific(
+    "dhdt_2010_2020.tif",               # GeoTIFF, numpy array, xarray DataArray, Zarr or NetCDF
+    dem_path="helheim_dem.tif",         # or aoi_bounds=..., imagery=..., any relief option
+    cmap="RdBu", vcenter=0, vmin=-8, vmax=2,
+    include="rgi_glaciers.shp",         # only show data on glacier ice
+    exclude=debris_mask,                # ...but not here (bool array, raster, polygons)
+    nodata=-9999,                       # placeholder values to drop
+    label="dh/dt (m/yr)",
+)
+```
+
+- **Inputs**: numpy arrays (with `transform=` and `crs=`, or already on
+  the relief grid), `xarray` DataArrays / Datasets (rioxarray metadata or
+  regular x/y coordinates; `variable=` picks from a Dataset), Zarr
+  stores, NetCDF files, and any GDAL raster (`band=` for multi-band).
+  Large rasters and Zarr cubes are cropped to the map before loading.
+- **Masks**: `include=` (show only here) and `exclude=` (never here).
+  Each takes a boolean array on the relief grid or the data's own grid,
+  an `(array, transform, crs)` tuple, a raster file, a DataArray, or
+  polygons: a shapefile / GeoPackage / GeoJSON path, a GeoDataFrame or
+  shapely geometries (e.g. RGI outlines).
+- **Several datasets**: pass a list of `ScienceLayer`s, each with its own
+  colormap, limits, masks and colour bar. Earlier layers win overlaps.
+- **Tuning**: `shade_strength` (0-1, default 0.35) sets how strongly
+  relief shades the colours; `texture_stretch="scene"` uses the
+  whole-scene contrast instead; `shading="soft_light"` is an alternative
+  shading mode.
+- **Re-use relief**: pass `relief_layers=layers` from an earlier call to
+  skip re-fetching the DEM and imagery.
+
+```python
+from TerraTexture.scientific import ScienceLayer, plot_scientific
+
+plot_scientific(
+    [
+        ScienceLayer("dhdt.tif", cmap="RdBu", vcenter=0, include="rgi.shp", label="dh/dt (m/yr)"),
+        ScienceLayer("velocity.zarr", variable="v", cmap="viridis", label="speed (m/d)"),
+    ],
+    relief_layers=layers,
+)
+```
+
+Install the extras for xarray / Zarr / vector masks with
+`uv sync --extra science` (arrays and GeoTIFFs only need `raster`).
+
 ## Burning scientific data onto relief
+
+The older approach below *replaces* the data colours' lightness with the
+terrain's, which washes out diverging colormaps. Prefer
+`plot_scientific` (above) when the colours carry meaning.
 
 ```python
 from TerraTexture.basemap import add_relief_basemap

@@ -149,6 +149,17 @@ def test_file_nodata_is_masked(tmp_path: Path) -> None:
     assert (rgba[:10, :, 3] == 0).all() and (rgba[10:, :, 3] == 1).all()
 
 
+@pytest.mark.parametrize("dtype, nodata", [
+    ("float32", -9999.0), ("float32", float("nan")), ("int16", -32768), ("uint16", 0), ("uint8", 0),
+])
+def test_file_nodata_is_masked_for_every_dtype(tmp_path: Path, dtype: str, nodata: float) -> None:
+    """Regression: float / signed-int nodata used to come out opaque (an added alpha band ignored it)."""
+    image = constant_rgb((100, 100, 100), dtype=dtype)
+    image[:, :, :25] = nodata
+    rgba = load(write_raster(tmp_path / "nd.tif", image, nodata=nodata), stretch="minmax")
+    assert (rgba[:, :25, 3] == 0).all() and (rgba[:, 25:, 3] == 1).all()
+
+
 def test_nodata_override(tmp_path: Path) -> None:
     image = constant_rgb((90, 90, 90))
     image[:, :10] = 0  # black border, nodata not set in the file

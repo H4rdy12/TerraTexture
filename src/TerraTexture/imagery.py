@@ -346,6 +346,60 @@ def _pick_bands(src: DatasetReader, bands: tuple[int, ...] | None, name: str) ->
     return (data_bands[0],)
 
 
+def _warp_bands(
+    src: DatasetReader,
+    indexes: Sequence[int],
+    crs: Any,
+    transform: Affine,
+    shape: tuple[int, int],
+    resampling: str,
+    nodata: float | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Warp bands of an open raster onto a grid, with a correct validity mask.
+
+    Which pixels are valid depends on how the file marks them, and each
+    case needs different ``WarpedVRT`` options:
+
+    - **nodata value** (the file's, or ``nodata``): warped with
+      ``src_nodata`` and NaN output, so nodata pixels are excluded from
+      resampling and come out NaN along with areas outside the footprint.
+      (An added alpha band does *not* honour float / signed-int nodata.)
+    - **alpha band**: GDAL warps it; its mask is used.
+    - **neither**: an alpha band is added to record the footprint.
+
+    Args:
+        src (DatasetReader): Open raster.
+        indexes (Sequence[int]): 1-based bands to read.
+        crs (Any): Target CRS.
+        transform (Affine): Target transform.
+        shape (tuple[int, int]): Target ``(height, width)``.
+        resampling (str): rasterio ``Resampling`` name.
+        nodata (float | None): Overrides the file's nodata value.
+
+    Returns:
+        tuple: ``(data, valid)`` -- ``(len(indexes), H, W)`` float32 and
+            ``(H, W)`` bool.
+    """
+    from rasterio.enums import ColorInterp, Resampling
+    from rasterio.vrt import WarpedVRT
+
+    options: dict[str, Any] = {
+        "crs": crs, "transform": transform, "width": shape[1], "height": shape[0],
+        "resampling": Resampling[resampling],
+    }
+    nodata = src.nodata if nodata is None else nodata
+    if ColorInterp.alpha in src.colorinterp:
+        with WarpedVRT(src, **options) as vrt:
+            return vrt.read(list(indexes), out_dtype="float32"), vrt.dataset_mask() >= _VALID_MASK
+    if nodata is not None:
+        with WarpedVRT(src, src_nodata=nodata, nodata=np.nan, dtype="float32", **options) as vrt:
+            data = vrt.read(list(indexes))
+            return data, np.isfinite(data).all(axis=0)
+    with WarpedVRT(src, add_alpha=True, **options) as vrt:
+        return vrt.read(list(indexes), out_dtype="float32"), vrt.dataset_mask() >= _VALID_MASK
+
+
 def _read_onto_grid(
     path: str | os.PathLike[str],
     transform: Affine,
@@ -377,9 +431,8 @@ def _read_onto_grid(
         ValueError: If the file has no CRS or ``bands`` is invalid.
     """
     import rasterio
-    from rasterio.enums import ColorInterp, Resampling
+    from rasterio.enums import ColorInterp
     from rasterio.errors import RasterioError
-    from rasterio.vrt import WarpedVRT
 
     from .io import _GDAL_REMOTE_ENV
 
@@ -395,17 +448,7 @@ def _read_onto_grid(
             indexes = _pick_bands(src, bands, name)
             paletted = len(indexes) == 1 and src.colorinterp[indexes[0] - 1] == ColorInterp.palette
             method = "nearest" if paletted else resampling  # palette indices must not be interpolated
-            vrt_options: dict[str, Any] = {
-                "crs": crs, "transform": transform, "width": width, "height": height,
-                "resampling": Resampling[method],
-                # Footprint as an alpha band, unless the file already has one.
-                "add_alpha": ColorInterp.alpha not in src.colorinterp,
-            }
-            if nodata is not None:
-                vrt_options.update(src_nodata=nodata, nodata=nodata)
-            with WarpedVRT(src, **vrt_options) as vrt:
-                data = vrt.read(list(indexes), out_dtype="float32")
-                valid = vrt.dataset_mask() >= _VALID_MASK
+            data, valid = _warp_bands(src, indexes, crs, transform, (height, width), method, nodata)
             if paletted:
                 data = _expand_palette(data[0], src.colormap(indexes[0]))
             return data, valid, np.dtype(src.dtypes[indexes[0] - 1]) if not paletted else np.dtype("uint8")
@@ -428,7 +471,7 @@ def _expand_palette(indices: np.ndarray, colormap: dict[int, tuple[int, ...]]) -
     for index, colour in colormap.items():
         if 0 <= index < 256:
             lut[index] = colour[:3]
-    return np.moveaxis(lut[np.clip(indices, 0, 255).astype(np.intp)], -1, 0)
+    return np.moveaxis(lut[np.clip(np.nan_to_num(indices), 0, 255).astype(np.intp)], -1, 0)
 
 
 def load_imagery(

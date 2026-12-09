@@ -150,8 +150,8 @@ jobs:
       - name: Set up Python ${{ matrix.python-version }}
         run: uv python install ${{ matrix.python-version }}
   
-      - name: Sync environment (dev + raster + basemap extras)
-        run: uv sync --group dev --extra raster --extra basemap --python ${{ matrix.python-version }}
+      - name: Sync environment (dev + raster + basemap + science extras)
+        run: uv sync --group dev --extra raster --extra basemap --extra science --python ${{ matrix.python-version }}
   
       - name: Run tests
         run: uv run pytest -v

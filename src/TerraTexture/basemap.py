@@ -956,6 +956,12 @@ def plot_dem_basemap_luminosity_relief(
               Luminosity blend, and after the final Soft Light.
             - ``alpha`` (H, W) and ``final_rgba`` (H, W, 4): only with
               ``imagery``; 1 where both imagery and DEM have data.
+            - ``dem`` (H, W): the DEM on the compositing grid (NaN voids),
+              and ``relief_params`` (dict): the azimuth, altitude and
+              stretch settings used. Lets
+              :mod:`TerraTexture.scientific` re-derive relief for a data
+              region without fetching the DEM again.
+            - ``attribution`` (str | None): imagery credit text.
             - ``extent``, ``transform``, ``crs``, ``shape``: the grid.
             - ``timings`` (dict[str, float]): seconds per stage.
 
@@ -1038,6 +1044,14 @@ def plot_dem_basemap_luminosity_relief(
         "transform": transform,
         "crs": crs,
         "shape": (height, width),
+        "dem": dem,
+        "relief_params": {
+            "azimuth": azimuth,
+            "altitude": altitude,
+            "curvature_std": curvature_std,
+            "hillshade_std": hillshade_std,
+        },
+        "attribution": attribution if isinstance(attribution, str) and attribution else None,
         "timings": dict(timer.stages),
     }
     return fig, ax, layers

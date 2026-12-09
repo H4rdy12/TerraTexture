@@ -90,6 +90,9 @@ touch a module that needs them.
 - `imagery` -- `load_imagery`, `to_rgba`: your own satellite imagery /
   orthophotos warped onto the DEM grid as RGBA (rasterio only)
 - `overlay` -- `burn_data_onto_relief`
+- `scientific` -- `plot_scientific`, `compose_scientific`, `ScienceLayer`:
+  scientific data (arrays, DataArrays, Zarr, GeoTIFF) on relief with the
+  colormap's colours preserved, plus include / exclude masks
 
 ### Command line
 
@@ -115,6 +118,7 @@ if TYPE_CHECKING:  # Real imports for IDEs / type checkers only.
         opentopography,
         overlay,
         plotting,
+        scientific,
         sources,
         stretch,
     )
@@ -137,6 +141,7 @@ __all__ = [
     "opentopography",
     "overlay",
     "plotting",
+    "scientific",
     "sources",
     "stretch",
 ]
