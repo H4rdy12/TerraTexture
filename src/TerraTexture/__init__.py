@@ -84,6 +84,9 @@ touch a module that needs them.
 ### Basemaps and overlays (+ contextily)
 
 - `basemap` -- `plot_dem_basemap_luminosity_relief`, `add_relief_basemap`
+  (web tiles via contextily, or your own imagery with `imagery=`)
+- `imagery` -- `load_imagery`, `to_rgba`: your own satellite imagery /
+  orthophotos warped onto the DEM grid as RGBA (rasterio only)
 - `overlay` -- `burn_data_onto_relief`
 
 ### Command line
@@ -104,6 +107,7 @@ if TYPE_CHECKING:  # Real imports for IDEs / type checkers only.
         blend,
         cli,
         derivatives,
+        imagery,
         io,
         opentopography,
         overlay,
@@ -124,6 +128,7 @@ __all__ = [
     "blend",
     "cli",
     "derivatives",
+    "imagery",
     "io",
     "opentopography",
     "overlay",

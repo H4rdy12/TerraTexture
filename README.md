@@ -354,6 +354,42 @@ API key (set via the provider object, e.g.
 `ctx.providers.Stadia.AlidadeSmooth(api_key="...")`) before they'll
 return real tiles.
 
+### Using your own imagery instead of web tiles
+
+Pass `imagery=` to drape your own satellite scenes, orthophotos or
+per-strip visual products instead of a contextily basemap. Any
+GDAL-readable raster in any CRS works (GeoTIFF, remote COG, JPEG/PNG with
+a world file), and contextily isn't needed:
+
+```python
+fig, ax, layers = plot_dem_basemap_luminosity_relief(
+    dem_path="AST_20100815_Z.tif",
+    imagery="AST_20100815_V123.tif",
+    imagery_bands=(3, 2, 1),            # ASTER VNIR false colour; None = RGB / bands 1-3
+    imagery_attribution="ASTER L1A (c) NASA/METI",
+)
+```
+
+The imagery is warped onto the DEM grid and converted to RGBA
+(`TerraTexture.imagery.load_imagery`), then blended exactly like web
+tiles:
+
+- **Bands**: labelled RGB bands are used in the right order; greyscale
+  becomes grey; paletted rasters are expanded; `imagery_bands` picks
+  any three bands for false colour.
+- **Values**: `uint8` is used as-is. `uint16` reflectance or float
+  radiance gets a 2-98 % percentile stretch by default
+  (`imagery_stretch="minmax"`, `"none"` or a fixed `(low, high)` also
+  work).
+- **Alpha**: areas outside the imagery's footprint, its nodata / alpha
+  pixels and DEM voids are transparent in `layers["final_rgba"]`, which
+  is what gets plotted. A strip draped on a larger DEM no longer sits
+  in a black frame.
+
+Give a list to mosaic several images: where they overlap, the first one
+wins, and a single stretch is shared across all of them so seams stay
+consistent.
+
 ## Burning scientific data onto relief
 
 ```python
