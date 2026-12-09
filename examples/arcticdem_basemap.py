@@ -35,7 +35,7 @@ def main():
 
     fig, ax, layers = plot_dem_basemap_luminosity_relief(
         args.dem,
-        out_png=args.out,
+        out_fig=args.out,
     )
 
 

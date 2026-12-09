@@ -184,7 +184,7 @@ def main(argv=None):
             azimuth=args.azimuth,
             altitude=args.altitude,
             target_crs=args.target_crs,
-            out_png=args.out_png,
+            out_fig=args.out_png,
             show=not args.no_show,
         )
 
