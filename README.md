@@ -227,18 +227,32 @@ license, DOI, citation and vertical units.
 #### Checking coverage of the whole catalog
 
 `scripts/check_opentopography_coverage.py` checks the module against the
-*live* catalog: every collection and item is validated against the
-assumptions above (new product codes, file formats, schema fields...),
-and `--read sample|all` reads a real AOI from each product, inside its
-footprint. A weekly GitHub Action
-(`.github/workflows/opentopography-coverage.yml`) runs it so new
-additions to OpenTopography that the module doesn't handle get noticed.
+*live* catalog. Its structure pass validates every collection and item
+against the assumptions above (new product codes, file formats, schema
+fields...) in ~10 seconds without reading any rasters; its read pass
+reads a real AOI, inside the surveyed footprint, from each chosen
+product.
+
+Re-reading ~550 known-good products every time would be slow and hard on
+OpenTopography's servers, so routine checks are **incremental**: a
+manifest records a fingerprint (tiles, VRT, footprint) of every product
+that has read successfully, and `--read new` only reads products that
+are new or have changed since. Failures aren't recorded, so they're
+retried until fixed.
 
 ```bash
-uv run python scripts/check_opentopography_coverage.py                 # structure only, ~1 min
-uv run python scripts/check_opentopography_coverage.py --read sample   # + a read per format x kind
-uv run python scripts/check_opentopography_coverage.py --read all      # + every product (~30-60 min)
+# routine: structure + only new/changed products (usually none)
+uv run python scripts/check_opentopography_coverage.py --read new \
+    --manifest scripts/opentopography_manifest.json
+
+uv run python scripts/check_opentopography_coverage.py --read sample   # one read per format x kind
+uv run python scripts/check_opentopography_coverage.py --read all      # every product: hours, before a release
 ```
+
+A GitHub Action (`.github/workflows/opentopography-coverage.yml`) runs
+`--read new` weekly and `--read sample` monthly, keeping the manifest in
+the Actions cache (falling back to the committed baseline,
+`scripts/opentopography_manifest.json`, from a verified full run).
 
 ## Quickstart
 

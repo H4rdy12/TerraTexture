@@ -1,35 +1,52 @@
 # Checks TerraTexture.opentopography against OpenTopography's *live*
-# catalog, so new datasets, product variants or file formats that the
-# module doesn't handle are caught soon after they're published.
+# catalog, so new datasets, product variants or file formats the module
+# doesn't handle are caught soon after they're published -- without
+# re-reading the ~550 products that are already known to work.
+#
+# Schedule (see scripts/check_opentopography_coverage.py for the modes):
+#   weekly   --read new     structure pass (~10 s, metadata only) + read
+#                           only products that are new or changed since
+#                           they last passed. Usually zero reads: ~1-2 min.
+#   monthly  --read sample  + a stratified read sample (every format x
+#                           kind), as a broader canary: ~5-10 min.
+#   manual   any mode; `all` reads every product (1-2+ hours) -- use
+#            before a release, not on a schedule.
+#
+# "Already checked" lives in a manifest of product fingerprints. It is
+# kept in the Actions cache between runs; if the cache has expired, the
+# committed baseline (scripts/opentopography_manifest.json, from a
+# verified full run) is used instead, so at worst products added since
+# the baseline are re-read. Products that fail aren't recorded, so they
+# keep failing the run until fixed.
 #
 # Not part of the required `checks` workflow: it depends on a third-party
-# service being up, and a full read pass takes ~30-60 minutes. It runs
-# weekly and on demand; the Markdown report lands in the job summary and
-# the JSON report is uploaded as an artifact.
-#
-# Read modes (see scripts/check_opentopography_coverage.py):
-#   none   -- structure pass only (~1 min)
-#   sample -- + a stratified read sample, every format x kind (default)
-#   all    -- + read every product in the catalog
+# service being up.
 name: opentopography-coverage
 
 on:
   schedule:
-    - cron: "0 6 * * 1"   # Mondays 06:00 UTC
+    - cron: "0 6 * * 1"   # weekly, Mondays 06:00 UTC: new/changed products only
+    - cron: "0 7 1 * *"   # monthly, 1st 07:00 UTC: stratified sample
   workflow_dispatch:
     inputs:
       read:
         description: "Read mode"
         type: choice
-        options: [sample, none, all]
-        default: sample
+        options: [new, sample, none, all]
+        default: new
+
+concurrency:
+  group: opentopography-coverage   # never two runs updating the manifest at once
+  cancel-in-progress: false
 
 jobs:
   coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
-      READ_MODE: ${{ inputs.read || 'sample' }}
+      # Monthly cron -> sample; weekly cron -> new; manual -> the chosen mode.
+      READ_MODE: ${{ inputs.read || (github.event.schedule == '0 7 1 * *' && 'sample') || 'new' }}
+      MANIFEST: .opentopography-manifest.json
       TERRATEXTURE_CACHE_DIR: ""   # always check the live catalog
       PYTHONUNBUFFERED: "1"        # stream per-product progress into the log
     steps:
@@ -43,11 +60,32 @@ jobs:
       - name: Install
         run: uv sync --extra raster
 
+      - name: Restore manifest of checked products
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.MANIFEST }}
+          key: ot-manifest-${{ github.run_id }}
+          restore-keys: ot-manifest-
+
+      - name: Fall back to the committed baseline
+        run: |
+          if [ ! -f "$MANIFEST" ]; then
+            echo "No cached manifest; starting from scripts/opentopography_manifest.json"
+            cp scripts/opentopography_manifest.json "$MANIFEST"
+          fi
+
       - name: Check coverage
         run: >
           uv run python scripts/check_opentopography_coverage.py
-          --read "$READ_MODE" --workers 8
+          --read "$READ_MODE" --manifest "$MANIFEST" --workers 8
           --report-json coverage.json --report-md coverage.md
+
+      - name: Save manifest
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.MANIFEST }}
+          key: ot-manifest-${{ github.run_id }}
 
       - name: Job summary
         if: always()
@@ -61,4 +99,5 @@ jobs:
           path: |
             coverage.json
             coverage.md
+            ${{ env.MANIFEST }}
           if-no-files-found: ignore

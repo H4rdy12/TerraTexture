@@ -428,6 +428,14 @@ def test_gdal_env_per_format() -> None:
         assert ot._gdal_env(fmt)["GDAL_DISABLE_READDIR_ON_OPEN"] == "TRUE"
 
 
+def test_gdal_env_aborts_stalled_transfers() -> None:
+    """Every format gets stall detection, so a dead connection can't hang a read for hours."""
+    for fmt in ("geotiff", "esri-grid"):
+        env = ot._gdal_env(fmt)
+        assert env["GDAL_HTTP_LOW_SPEED_TIME"] == "60" and env["GDAL_HTTP_LOW_SPEED_LIMIT"] == "1024"
+        assert env["GDAL_HTTP_CONNECTTIMEOUT"] == "30"
+
+
 def test_epsg_hint_absent() -> None:
     """Ids without a numeric third field give no hint."""
     dataset = OTDataset(

@@ -1078,12 +1078,18 @@ _SENTINEL_ABS = 1e30
 _METRES_PER_DEGREE = 111_320.0
 
 # GDAL settings for reading OpenTopography's public HTTPS bucket: merge
-# range requests and retry transient failures. Directory listing is set
-# per format by _gdal_env().
+# range requests, retry transient failures, and give up on *stalled*
+# transfers (< 1 KB/s for 60 s) instead of hanging -- a full-catalog run
+# saw single reads of a 20+ GB ESRI grid hang for 1-2.5 hours on a flaky
+# connection. Slow-but-moving transfers are never cut off. Directory
+# listing is set per format by _gdal_env().
 _GDAL_ENV = {
     "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES",
     "GDAL_HTTP_MAX_RETRY": "3",
     "GDAL_HTTP_RETRY_DELAY": "1",
+    "GDAL_HTTP_CONNECTTIMEOUT": "30",
+    "GDAL_HTTP_LOW_SPEED_TIME": "60",
+    "GDAL_HTTP_LOW_SPEED_LIMIT": "1024",
 }
 
 

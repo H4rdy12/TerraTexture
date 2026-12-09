@@ -36,6 +36,12 @@ Two passes:
    - known-defect -- dataset listed in KNOWN_DEFECTS (broken source data,
                verified by hand); reported, not counted as a failure.
 
+   ``new`` reads only products missing from ``--manifest`` or whose
+   tiles/VRT/footprint changed since they last passed -- usually none, so
+   this is what the weekly workflow runs. The manifest records each
+   passing product's fingerprint; failures aren't recorded, so they're
+   retried (and fail the run) until fixed.
+
    ``sample`` reads a stratified sample (every format x kind combination,
    ``--sample-size`` each, fixed seed) -- minutes. ``all`` reads every
    product -- GeoTIFF products take seconds each, ESRI-grid products up
@@ -54,6 +60,11 @@ Examples:
         uv run python scripts/check_opentopography_coverage.py --read sample \\
             --report-json coverage.json --report-md coverage.md
 
+    Weekly incremental check (only new or changed products)::
+
+        uv run python scripts/check_opentopography_coverage.py --read new \\
+            --manifest scripts/opentopography_manifest.json
+
     Every product of two datasets::
 
         uv run python scripts/check_opentopography_coverage.py --read all \\
@@ -64,6 +75,8 @@ from __future__ import annotations
 
 import argparse
 import collections
+import datetime
+import hashlib
 import json
 import logging
 import random
@@ -126,6 +139,11 @@ class Issue:
 class ProductInfo:
     """What the structure pass learned about one product."""
 
+    @property
+    def key(self) -> str:
+        """Manifest key, e.g. ``"SONOMA_LIDAR/be"``."""
+        return f"{self.dataset}/{self.code}"
+
     dataset: str
     code: str
     title: str
@@ -134,6 +152,7 @@ class ProductInfo:
     n_tiles: int
     has_vrt: bool
     has_footprint: bool
+    fingerprint: str = ""
     product: Any = field(repr=False, default=None)
     tile_bboxes: list[list[float]] = field(repr=False, default_factory=list)
 
@@ -160,6 +179,28 @@ class ReadResult:
 # ---------------------------------------------------------------------------
 # Pass 1: structure
 # ---------------------------------------------------------------------------
+
+def fingerprint(item: dict[str, Any]) -> str:
+    """
+    Hash everything about an item that affects reading it.
+
+    Tiles (href, bbox, roles, type), the VRT and the footprint. A product
+    whose fingerprint matches the manifest was read successfully in that
+    exact state and doesn't need reading again.
+
+    Args:
+        item (dict[str, Any]): STAC Item.
+
+    Returns:
+        str: 16 hex characters.
+    """
+    assets = sorted(
+        (str(a.get("href")), a.get("bbox"), a.get("roles"), a.get("type"))
+        for a in (item.get("assets") or {}).values() if isinstance(a, dict)
+    )
+    blob = json.dumps({"assets": assets, "geometry": item.get("geometry")}, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
 
 def check_structure(
     collection_urls: list[str], refresh: bool, workers: int,
@@ -253,7 +294,8 @@ def check_structure(
                 dataset=dataset.name, code=code, title=product.title, kind=product.kind,
                 file_format=product.file_format, n_tiles=product.n_tiles,
                 has_vrt=bool(product.vrt_url), has_footprint=product.footprint is not None,
-                product=product, tile_bboxes=[a["bbox"] for a in data if a.get("bbox")],
+                fingerprint=fingerprint(item), product=product,
+                tile_bboxes=[a["bbox"] for a in data if a.get("bbox")],
             ))
         return found, problems
 
@@ -389,6 +431,11 @@ def read_one(info: ProductInfo, max_pixels: int) -> ReadResult:
                     dem = ot.fetch_dem(info.product.dataset, aoi, product=info.code, max_pixels=max_pixels)
                     break
                 except ValueError as exc:
+                    if "No tiles of" in str(exc):
+                        # Footprint says surveyed, but the AOI falls between
+                        # tiles: a coverage gap, not a read failure.
+                        dem = None
+                        break
                     if "max_pixels" not in str(exc):
                         raise
                     cx, cy = (aoi[0] + aoi[2]) / 2, (aoi[1] + aoi[3]) / 2
@@ -403,6 +450,9 @@ def read_one(info: ProductInfo, max_pixels: int) -> ReadResult:
             logging.getLogger("coverage").debug("".join(traceback.format_exception(exc)))
             return result
 
+        if dem is None:
+            outcomes.append("no tile at AOI")
+            continue
         valid = dem.dem[np.isfinite(dem.dem)]
         result.shape = list(dem.dem.shape)
         result.read_method = dem.read_method
@@ -413,7 +463,10 @@ def read_one(info: ProductInfo, max_pixels: int) -> ReadResult:
             continue
         low, high = float(valid.min()), float(valid.max())
         result.value_range = [round(low, 3), round(high, 3)]
-        if valid.size > 1 and low == high:
+        # All-identical values are suspicious for heights, and all-zero is
+        # what the silent-zeros merge bug produced. Uniform non-zero
+        # imagery is a plausible saturated patch (white salt flats are 255).
+        if valid.size > 1 and low == high and (info.kind in ot.ELEVATION_KINDS or low == 0):
             outcomes.append(f"every valid pixel is {low}")
             continue
         if info.kind in ot.ELEVATION_KINDS and dem.vertical_units in _METRES_PER:
@@ -430,24 +483,32 @@ def read_one(info: ProductInfo, max_pixels: int) -> ReadResult:
     return result
 
 
-def choose_targets(products: list[ProductInfo], mode: str, sample_size: int, formats: set[str]) -> list[ProductInfo]:
+def choose_targets(
+    products: list[ProductInfo], mode: str, sample_size: int, formats: set[str],
+    manifest: dict[str, dict[str, Any]] | None = None,
+) -> list[ProductInfo]:
     """
     Pick which products to read.
 
     Args:
         products (list[ProductInfo]): All products.
-        mode (str): ``"none"``, ``"sample"`` or ``"all"``.
+        mode (str): ``"none"``, ``"new"``, ``"sample"`` or ``"all"``.
         sample_size (int): Per (format, kind) group, for ``"sample"``.
         formats (set[str]): Formats to include.
+        manifest (dict | None): For ``"new"``: products already checked.
 
     Returns:
-        list[ProductInfo]: Products to read.
+        list[ProductInfo]: Products to read. For ``"new"``, those missing
+            from the manifest or whose fingerprint changed.
     """
     pool = [p for p in products if p.file_format in formats and p.product is not None]
     if mode == "none":
         return []
     if mode == "all":
         return pool
+    if mode == "new":
+        manifest = manifest or {}
+        return [p for p in pool if manifest.get(p.key, {}).get("fingerprint") != p.fingerprint]
     groups: dict[tuple[str, str], list[ProductInfo]] = collections.defaultdict(list)
     for info in pool:
         groups[(info.file_format, info.kind)].append(info)
@@ -506,6 +567,8 @@ def markdown_report(
                 f"{issue.detail.replace('|', '/')} |"
             )
         lines.append("")
+    if args.read == "new" and not reads:
+        lines += ["## Reads", "", "No new or changed products since the last run.", ""]
     if reads:
         outcome = collections.Counter(r.status for r in reads)
         by_format = collections.defaultdict(collections.Counter)
@@ -543,6 +606,65 @@ def markdown_report(
     return "\n".join(lines)
 
 
+def load_manifest(path: str | None) -> dict[str, dict[str, Any]]:
+    """
+    Load the manifest of already-checked products (empty if absent).
+
+    Args:
+        path (str | None): Manifest JSON path.
+
+    Returns:
+        dict: ``{"DATASET/code": {"fingerprint", "status", "checked"}}``.
+    """
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh).get("products", {})
+    except FileNotFoundError:
+        return {}
+
+
+def save_manifest(
+    path: str, manifest: dict[str, dict[str, Any]], products: list[ProductInfo],
+    reads: list[ReadResult], seed: dict[str, str] | None = None, prune: bool = True,
+) -> tuple[int, int]:
+    """
+    Record products that read successfully; forget ones no longer in the catalog.
+
+    Only ``pass`` and ``known-defect`` reads are recorded, so a new
+    product that fails is read again (and fails the run) every week until
+    it's fixed.
+
+    Args:
+        path (str): Where to write.
+        manifest (dict): Current manifest (updated in place).
+        products (list[ProductInfo]): Every product in the catalog now.
+        reads (list[ReadResult]): This run's reads.
+        seed (dict[str, str] | None): ``{key: status}`` from an earlier
+            full-run report, recorded without re-reading (``--seed-from``).
+        prune (bool): Drop entries for products no longer in the catalog.
+            Off when only some datasets were crawled (``--datasets``).
+
+    Returns:
+        tuple[int, int]: ``(recorded, removed)`` counts.
+    """
+    by_key = {p.key: p for p in products}
+    today = datetime.date.today().isoformat()
+    ok = {f"{r.dataset}/{r.code}": r.status for r in reads if r.status in ("pass", "known-defect")}
+    ok.update({key: status for key, status in (seed or {}).items() if status in ("pass", "known-defect")})
+    for key, status in ok.items():
+        if key in by_key:
+            manifest[key] = {"fingerprint": by_key[key].fingerprint, "status": status, "checked": today}
+    removed = [key for key in manifest if key not in by_key] if prune else []
+    for key in removed:
+        del manifest[key]
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"products": dict(sorted(manifest.items()))}, fh, indent=1)
+        fh.write("\n")
+    return len(ok), len(removed)
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     Run the coverage check.
@@ -554,12 +676,21 @@ def main(argv: list[str] | None = None) -> int:
         int: Exit status.
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--read", choices=["none", "sample", "all"], default="none")
+    parser.add_argument("--read", choices=["none", "new", "sample", "all"], default="none",
+                        help="new = only products missing from --manifest or changed since they passed.")
+    parser.add_argument("--manifest", default=None,
+                        help="JSON of products already checked; updated with this run's passes.")
+    parser.add_argument("--seed-from", default=None,
+                        help="Record products that passed in this earlier --report-json run into --manifest "
+                             "without re-reading them (to start a manifest from a verified full run).")
     parser.add_argument("--sample-size", type=int, default=3, help="Products per (format, kind) for --read sample.")
     parser.add_argument("--formats", nargs="+", default=None,
                         help="Only read products of these formats (default: all).")
     parser.add_argument("--datasets", nargs="+", default=None, help="Only these datasets (names).")
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--retry-failed", type=int, choices=[0, 1], default=1,
+                        help="Retry failed reads once at the end (default 1) to ride out network blips.")
+    parser.add_argument("--retry-delay", type=int, default=60, help="Seconds to wait before retrying.")
     parser.add_argument("--max-pixels", type=int, default=5_000_000)
     parser.add_argument("--refresh", action="store_true", help="Ignore the local catalog cache.")
     parser.add_argument("--strict", action="store_true", help="Also fail on warnings and empty reads.")
@@ -583,7 +714,12 @@ def main(argv: list[str] | None = None) -> int:
         f"{by_severity['error']} errors, {by_severity['warning']} warnings, {by_severity['info']} info")
 
     formats = set(args.formats) if args.formats else {p.file_format for p in products}
-    targets = choose_targets(products, args.read, args.sample_size, formats)
+    manifest = load_manifest(args.manifest)
+    if args.read == "new" and not args.manifest:
+        parser.error("--read new needs --manifest")
+    targets = choose_targets(products, args.read, args.sample_size, formats, manifest)
+    if args.read == "new":
+        log(f"  {len(targets)} new or changed product(s) since the manifest ({len(manifest)} recorded)")
     reads: list[ReadResult] = []
     if targets:
         log(f"Read pass: {len(targets)} products, {args.workers} at a time ...")
@@ -592,6 +728,30 @@ def main(argv: list[str] | None = None) -> int:
                 reads.append(result)
                 log(f"  [{len(reads):>3}/{len(targets)}] {result.status:<7} {result.dataset}/{result.code} "
                     f"({result.file_format}, {result.seconds}s) {result.detail[:120]}")
+
+    failed_targets = [info for info in targets if any(
+        r.status == "fail" and r.dataset == info.dataset and r.code == info.code for r in reads)]
+    if failed_targets and args.retry_failed:
+        # Absorb short network outages (seen as bursts of instant "could not
+        # open" failures): retry once after a pause. Real failures fail again.
+        log(f"Retrying {len(failed_targets)} failed product(s) in {args.retry_delay}s ...")
+        time.sleep(args.retry_delay)
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            retried = list(pool.map(lambda info: read_one(info, args.max_pixels), failed_targets))
+        by_key = {(r.dataset, r.code): r for r in retried}
+        reads = [by_key.get((r.dataset, r.code), r) for r in reads]
+        for r in retried:
+            log(f"  retry   {r.status:<7} {r.dataset}/{r.code} ({r.file_format}, {r.seconds}s) {r.detail[:120]}")
+
+    if args.manifest:
+        seed = None
+        if args.seed_from:
+            with open(args.seed_from, encoding="utf-8") as fh:
+                seed = {f"{r['dataset']}/{r['code']}": r["status"] for r in json.load(fh)["reads"]}
+        recorded, removed = save_manifest(
+            args.manifest, manifest, products, reads, seed, prune=not args.datasets,
+        )
+        log(f"Manifest {args.manifest}: {recorded} product(s) recorded, {removed} removed from the catalog")
 
     report = markdown_report(stats, issues, reads, args)
     print("\n" + report)
