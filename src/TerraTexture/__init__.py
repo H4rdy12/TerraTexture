@@ -80,6 +80,9 @@ touch a module that needs them.
   synthetic test data
 - `opentopography` -- every OpenTopography dataset and product variant:
   `list_datasets`, `list_products`, `fetch_dem`
+- `lidar` -- open national lidar surface models (DSMs) through one
+  registry, `LIDAR_SOURCES`: `find_lidar_sources`, `fetch_lidar_dsm`
+  (Scotland, England, Netherlands, Switzerland, New Zealand, USGS 3DEP)
 - `local_stac` -- your own static STAC of DEMs (e.g. MMASTER strips):
   `validate_local_stac`, `local_stac_dem`, `StacKeyMap` to map your keys
 
@@ -114,6 +117,7 @@ if TYPE_CHECKING:  # Real imports for IDEs / type checkers only.
         derivatives,
         imagery,
         io,
+        lidar,
         local_stac,
         opentopography,
         overlay,
@@ -137,6 +141,7 @@ __all__ = [
     "derivatives",
     "imagery",
     "io",
+    "lidar",
     "local_stac",
     "opentopography",
     "overlay",
