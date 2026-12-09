@@ -16,6 +16,12 @@ Public API:
 - :class:`BasemapFetchError` -- raised when imagery tiles can't be
   fetched or are unusable.
 
+Imagery comes from contextily web tiles by default, or from your own
+files with ``imagery=`` (satellite scenes, orthophotos, per-strip visual
+products; see :mod:`TerraTexture.imagery`). Your own imagery is warped
+onto the DEM grid as RGBA, and areas it doesn't cover -- or where the
+DEM is void -- come out transparent (``layers["final_rgba"]``).
+
 Pipeline::
 
     DEM (file, tile list, or public STAC AOI query)
@@ -24,7 +30,8 @@ Pipeline::
       '-- normalised elevation              --+
                                                v
                                    relief luminosity (grey)
-    basemap tiles (EPSG:3857) --warp onto DEM grid--> basemap RGB
+    basemap tiles (EPSG:3857) or your imagery (any CRS)
+                              --warp onto DEM grid--> basemap RGB(A)
                                                v
           luminosity_blend(basemap, relief) -> soft_light(.., basemap)
 
@@ -49,7 +56,8 @@ Logging:
     timing table is printed, since it's explicitly requested output.
 
 Dependencies:
-    rasterio and contextily (the ``basemap`` extra). The ``aoi_bounds``
+    rasterio and contextily (the ``basemap`` extra); contextily isn't
+    needed when ``imagery=`` is given. The ``aoi_bounds``
     path also needs ``requests`` (see :mod:`TerraTexture.sources`) and
     queries PGC's public STAC API: no signup, API key or local software.
 
@@ -84,6 +92,7 @@ from matplotlib.axes import Axes
 
 from .blend import _lum, luminosity_blend, soft_light
 from .derivatives import curvatures, hillshade
+from .imagery import load_imagery
 from .io import DEMReadError, _open_raster, load_dem_mosaic
 from .sources import arcticdem_mosaic, rema_mosaic
 from .stretch import normalize, stretch_std
@@ -258,6 +267,8 @@ def _validate_options(
     zoom: int | str,
     tile_connections: int,
     relief_strength: float,
+    imagery: Any = None,
+    source: Any = None,
 ) -> None:
     """
     Check the arguments that can be checked before any I/O.
@@ -271,13 +282,16 @@ def _validate_options(
             :func:`plot_dem_basemap_luminosity_relief`.
         relief_strength (float): See
             :func:`plot_dem_basemap_luminosity_relief`.
+        imagery (Any): See :func:`plot_dem_basemap_luminosity_relief`.
+        source (Any): See :func:`plot_dem_basemap_luminosity_relief`.
 
     Returns:
         None
 
     Raises:
         ValueError: If both or neither of ``dem_path`` / ``aoi_bounds``
-            are given, or any option is out of range.
+            are given, both ``imagery`` and ``source`` are given, or any
+            option is out of range.
     """
     if dem_path is None and aoi_bounds is None:
         raise ValueError(
@@ -296,6 +310,12 @@ def _validate_options(
         )
     if isinstance(dem_path, (list, tuple)) and not dem_path:
         raise ValueError("dem_path is an empty list; give at least one tile")
+    if imagery is not None and source is not None:
+        raise ValueError(
+            "Provide imagery (your own files) OR source (a web tile provider), not both."
+        )
+    if isinstance(imagery, (list, tuple)) and not imagery:
+        raise ValueError("imagery is an empty list; give at least one image file")
 
     is_int_zoom = isinstance(zoom, int) and not isinstance(zoom, bool)
     if zoom != "auto" and not (is_int_zoom and 0 <= zoom <= _MAX_ZOOM):
@@ -675,6 +695,51 @@ def _fetch_basemap(
     return np.clip(rgb / 255.0, 0, 1)
 
 
+def _load_user_imagery(
+    imagery: Any,
+    crs: str,
+    transform: Affine,
+    shape: tuple[int, int],
+    bands: Sequence[int] | None,
+    stretch: str | tuple[float, float],
+    timer: _StageTimer,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Warp the user's own imagery onto the DEM grid.
+
+    Args:
+        imagery (Any): Image path(s); see
+            :func:`TerraTexture.imagery.load_imagery`.
+        crs (str): DEM CRS.
+        transform (Affine): DEM transform.
+        shape (tuple[int, int]): DEM ``(height, width)``.
+        bands (Sequence[int] | None): Bands to use, or ``None`` (auto).
+        stretch (str | tuple[float, float]): Value stretch.
+        timer (_StageTimer): Records stage timings.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]: ``(rgb, alpha)`` -- ``(H, W, 3)``
+            in ``[0, 1]`` (black where uncovered, as for web tiles) and
+            ``(H, W)`` coverage in ``{0, 1}``.
+
+    Raises:
+        TerraTexture.imagery.ImageryReadError: If a file can't be read.
+        ValueError: For bad options or a file without a CRS.
+    """
+    with timer("imagery_load"):
+        rgba = load_imagery(imagery, transform, crs, shape, bands=bands, stretch=stretch)
+    alpha = rgba[..., 3]
+    coverage = float(alpha.mean())
+    if coverage == 0:
+        logger.warning("Your imagery doesn't overlap the DEM at all; check its CRS and extent.")
+    elif coverage < _MIN_BASEMAP_COVERAGE:
+        logger.warning(
+            "Your imagery covers %.1f%% of the DEM grid; the rest is transparent "
+            "in layers['final_rgba'] (black in layers['final']).", 100 * coverage,
+        )
+    return rgba[..., :3], alpha
+
+
 def _composite(
     basemap_rgb: np.ndarray,
     relief_luminosity: np.ndarray,
@@ -712,7 +777,7 @@ def _composite(
 def _plot(
     final: np.ndarray,
     extent: tuple[float, float, float, float],
-    source: Any,
+    attribution: str | None,
     figsize: tuple[float, float],
     out_fig: str | os.PathLike[str] | None,
     show: bool,
@@ -721,10 +786,10 @@ def _plot(
     Show the composite in a new figure, with attribution; save/show it.
 
     Args:
-        final (np.ndarray): ``(H, W, 3)`` image.
+        final (np.ndarray): ``(H, W, 3)`` or ``(H, W, 4)`` image.
         extent (tuple[float, float, float, float]): ``(west, east, south,
             north)`` for ``imshow``.
-        source (Any): Tile provider, for its attribution text.
+        attribution (str | None): Credit text drawn in the corner.
         figsize (tuple[float, float]): Figure size in inches.
         out_fig (str | os.PathLike[str] | None): Path to save to (600 dpi).
         show (bool): Whether to call ``plt.show()``.
@@ -739,7 +804,6 @@ def _plot(
     ax.imshow(final, extent=extent)
     ax.set_xticks([])
     ax.set_yticks([])
-    attribution = getattr(source, "attribution", "")
     if isinstance(attribution, str) and attribution:
         ax.text(
             0.01, 0.01, attribution, transform=ax.transAxes,
@@ -784,6 +848,10 @@ def plot_dem_basemap_luminosity_relief(
     tile_cache_dir: str | None = None,
     tile_connections: int = 16,
     profile: bool = False,
+    imagery: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
+    imagery_bands: Sequence[int] | None = None,
+    imagery_stretch: str | tuple[float, float] = "auto",
+    imagery_attribution: str | None = None,
 ) -> tuple[Figure, Axes, dict[str, Any]]:
     """
     Drape a DEM's relief over basemap imagery and plot it.
@@ -824,7 +892,8 @@ def plot_dem_basemap_luminosity_relief(
             32) for whichever ``dem_product`` is chosen. The name predates
             REMA support; it applies to both.
         source (Any): contextily tile provider. Defaults to
-            ``contextily.providers.Esri.WorldImagery``.
+            ``contextily.providers.Esri.WorldImagery``. Not allowed
+            together with ``imagery``.
         zoom (int | str): Tile zoom level (0-23) for the imagery fetch,
             or ``"auto"``.
         target_crs (str | None): Compositing CRS. ``None`` uses the DEM's
@@ -855,6 +924,24 @@ def plot_dem_basemap_luminosity_relief(
             curvature, hillshade, stretch, relief blend, tile fetch, tile
             reproject, final blend, plotting) at the end. Timings are
             always available in ``layers["timings"]``.
+        imagery (str | PathLike | Sequence | None): Your own imagery
+            file(s) to use instead of web tiles: any GDAL-readable
+            raster in any CRS (GeoTIFF, COG URL, JPEG + world file, ...).
+            Several files are mosaicked, first valid pixel wins. Areas
+            the imagery doesn't cover, and DEM voids, are transparent in
+            ``layers["final_rgba"]``, which is what gets plotted. See
+            :mod:`TerraTexture.imagery`. ``source``, ``zoom``,
+            ``tile_cache_dir`` and ``tile_connections`` don't apply.
+        imagery_bands (Sequence[int] | None): 1-based bands of
+            ``imagery`` to show: three for RGB / false colour (e.g.
+            ``(3, 2, 1)`` for ASTER VNIR), one for greyscale. ``None``
+            uses the labelled RGB bands, else bands 1-3, else band 1.
+        imagery_stretch (str | tuple[float, float]): How ``imagery``
+            values map to ``[0, 1]``: ``"auto"`` (``uint8`` as-is,
+            others 2-98 % percentile), ``"percentile"``, ``"minmax"``,
+            ``"none"`` or a fixed ``(low, high)``.
+        imagery_attribution (str | None): Credit text drawn in the
+            corner for ``imagery`` (web tiles use their provider's).
 
     Returns:
         tuple: ``(fig, ax, layers)`` where ``layers`` is a dict of:
@@ -867,6 +954,8 @@ def plot_dem_basemap_luminosity_relief(
               without elevation (for burning data layers onto relief).
             - ``luminosity_composite``, ``final`` (H, W, 3): after the
               Luminosity blend, and after the final Soft Light.
+            - ``alpha`` (H, W) and ``final_rgba`` (H, W, 4): only with
+              ``imagery``; 1 where both imagery and DEM have data.
             - ``extent``, ``transform``, ``crs``, ``shape``: the grid.
             - ``timings`` (dict[str, float]): seconds per stage.
 
@@ -877,20 +966,25 @@ def plot_dem_basemap_luminosity_relief(
         TerraTexture.io.DEMReadError: If the DEM can't be read.
         TerraTexture.sources.STACError: If the AOI query fails.
         BasemapFetchError: If the imagery can't be fetched.
+        TerraTexture.imagery.ImageryReadError: If ``imagery`` can't be
+            read.
         OSError: If ``tile_cache_dir`` or ``out_fig`` can't be written.
     """
-    import contextily as ctx
     from rasterio.transform import array_bounds
 
     _validate_options(
-        dem_path, aoi_bounds, dem_product, zoom, tile_connections, relief_strength
+        dem_path, aoi_bounds, dem_product, zoom, tile_connections, relief_strength,
+        imagery=imagery, source=source,
     )
     timer = _StageTimer()
 
-    if source is None:
-        source = ctx.providers.Esri.WorldImagery
-    if tile_cache_dir is not None:
-        _set_tile_cache(tile_cache_dir)
+    if imagery is None:
+        import contextily as ctx
+
+        if source is None:
+            source = ctx.providers.Esri.WorldImagery
+        if tile_cache_dir is not None:
+            _set_tile_cache(tile_cache_dir)
 
     with timer("dem_fetch"):
         dem, transform, crs = _load_dem(
@@ -904,18 +998,32 @@ def plot_dem_basemap_luminosity_relief(
     relief = _compute_relief(
         dem, transform.a, azimuth, altitude, curvature_std, hillshade_std, timer
     )
-    basemap_rgb = _fetch_basemap(
-        (west, south, east, north), crs, transform, (height, width),
-        source, zoom, tile_connections, timer,
-    )
+    alpha = None
+    if imagery is None:
+        basemap_rgb = _fetch_basemap(
+            (west, south, east, north), crs, transform, (height, width),
+            source, zoom, tile_connections, timer,
+        )
+        attribution = getattr(source, "attribution", None)
+    else:
+        basemap_rgb, alpha = _load_user_imagery(
+            imagery, crs, transform, (height, width), imagery_bands, imagery_stretch, timer,
+        )
+        attribution = imagery_attribution
     with timer("final_blend"):
         luminosity_composite, final = _composite(
             basemap_rgb, relief["relief_luminosity"], relief_strength
         )
+        extra: dict[str, Any] = {}
+        if alpha is not None:
+            alpha = alpha * np.isfinite(dem)
+            extra = {"alpha": alpha, "final_rgba": np.dstack([final, alpha]).astype(np.float32)}
 
     extent = (west, east, south, north)
     with timer("plotting"):
-        fig, ax = _plot(final, extent, source, figsize, out_fig, show)
+        fig, ax = _plot(
+            extra.get("final_rgba", final), extent, attribution, figsize, out_fig, show
+        )
 
     if profile:
         timer.report()
@@ -925,6 +1033,7 @@ def plot_dem_basemap_luminosity_relief(
         **relief,
         "luminosity_composite": luminosity_composite,
         "final": final,
+        **extra,
         "extent": extent,
         "transform": transform,
         "crs": crs,
@@ -953,6 +1062,9 @@ def add_relief_basemap(
     tile_cache_dir: str | None = None,
     tile_connections: int = 16,
     profile: bool = False,
+    imagery: str | os.PathLike[str] | Sequence[str | os.PathLike[str]] | None = None,
+    imagery_bands: Sequence[int] | None = None,
+    imagery_stretch: str | tuple[float, float] = "auto",
 ) -> dict[str, Any]:
     """
     Build the relief basemap once and draw it under existing Axes.
@@ -998,6 +1110,14 @@ def add_relief_basemap(
         tile_connections (int): See
             :func:`plot_dem_basemap_luminosity_relief`.
         profile (bool): See :func:`plot_dem_basemap_luminosity_relief`.
+        imagery (str | PathLike | Sequence | None): See
+            :func:`plot_dem_basemap_luminosity_relief`. With imagery, the
+            transparent ``final_rgba`` is drawn, so uncovered areas show
+            whatever is beneath.
+        imagery_bands (Sequence[int] | None): See
+            :func:`plot_dem_basemap_luminosity_relief`.
+        imagery_stretch (str | tuple[float, float]): See
+            :func:`plot_dem_basemap_luminosity_relief`.
 
     Returns:
         dict[str, Any]: The same ``layers`` dict as
@@ -1039,10 +1159,14 @@ def add_relief_basemap(
         tile_cache_dir=tile_cache_dir,
         tile_connections=tile_connections,
         profile=profile,
+        imagery=imagery,
+        imagery_bands=imagery_bands,
+        imagery_stretch=imagery_stretch,
     )
     plt.close(fig)  # throwaway standalone figure; only the arrays matter
 
+    image = layers.get("final_rgba", layers["final"])
     for ax in axes_list:
-        ax.imshow(layers["final"], extent=layers["extent"], zorder=zorder)
+        ax.imshow(image, extent=layers["extent"], zorder=zorder)
     logger.debug("Drew relief basemap on %d axes", len(axes_list))
     return layers
