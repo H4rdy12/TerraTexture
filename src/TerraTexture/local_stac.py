@@ -53,7 +53,8 @@ Dependencies:
     Reading and validating catalogs needs only the standard library.
     Loading DEMs and reprojecting non-lon/lat bounds need rasterio (the
     ``raster`` extra). Schema validation needs the ``stac`` extra
-    (``stac-validator``) or ``stac-rust`` extra (``rustac``).
+    (``stac-valid``, formerly ``stac-validator``) or the ``stac-rust``
+    extra (``rustac``).
 
 Examples:
     Check a catalog before using it::
@@ -826,13 +827,13 @@ def _pick_engine(engine: str) -> str:
             return "stac-validator"
         logger.info(
             "No STAC schema validator installed; ran the built-in checks only. "
-            "Install the `stac` (stac-validator) or `stac-rust` (rustac) extra for full schema validation."
+            "Install the `stac` (stac-valid) or `stac-rust` (rustac) extra for full schema validation."
         )
         return "builtin"
     if engine == "rustac" and not _rustac_executable():
         raise ImportError("engine='rustac' needs the rustac package: install the `stac-rust` extra.")
     if engine == "stac-validator" and not _has_stac_validator():
-        raise ImportError("engine='stac-validator' needs stac-validator: install the `stac` extra.")
+        raise ImportError("engine='stac-validator' needs stac-valid: install the `stac` extra.")
     return engine
 
 

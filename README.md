@@ -281,7 +281,8 @@ Check the catalog before using it. Validation runs in two layers:
 1. **Is it STAC?** A built-in, offline structural check of the STAC core
    fields, plus full JSON-Schema validation (core + extensions) when a
    schema engine is installed: `rustac` (the Rust stac-rs validator,
-   fastest; `--extra stac-rust`) or `stac-validator` (`--extra stac`).
+   fastest; `--extra stac-rust`) or `stac-valid`, formerly
+   `stac-validator` (`--extra stac`).
 2. **Is it usable here?** Every item needs the mapped DEM asset (and
    the file must exist), a lon/lat bbox and any properties you mark as
    `required`. A mapped key that no item uses gets a "did you mean?"

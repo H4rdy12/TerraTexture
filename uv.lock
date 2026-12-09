@@ -2196,18 +2196,6 @@ wheels = [
 ]
 
 [[package]]
-name = "stac-validator"
-version = "4.9.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "stac-valid" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/48/e5/c5ee5dc7a4719362cf8bc860fc2709712c119c9bbbd33c273186b770b27c/stac_validator-4.9.1.tar.gz", hash = "sha256:996b6d286ff800e11c971506a2b409a1a647e8c8626b94ddad9c6587fc93f8cc", size = 1547, upload-time = "2026-12-03T03:48:28.424Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/48/83/51614ae833a4f9f30fdcae81a4a7650bf0b360c66015955af78f56190c52/stac_validator-4.9.1-py3-none-any.whl", hash = "sha256:2b50766093ee4775fc836d43f4afb13d133d12e678ddc95ce1f3e3cd4ca5a7e7", size = 1407, upload-time = "2026-12-03T03:48:26.797Z" },
-]
-
-[[package]]
 name = "stack-data"
 version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2252,7 +2240,7 @@ rust = [
     { name = "terra-texture-rs" },
 ]
 stac = [
-    { name = "stac-validator" },
+    { name = "stac-valid" },
 ]
 stac-rust = [
     { name = "rustac" },
@@ -2282,7 +2270,7 @@ requires-dist = [
     { name = "requests" },
     { name = "rustac", marker = "extra == 'stac-rust'" },
     { name = "scipy" },
-    { name = "stac-validator", marker = "extra == 'stac'" },
+    { name = "stac-valid", marker = "extra == 'stac'" },
     { name = "terra-texture-rs", marker = "extra == 'rust'", editable = "rust" },
 ]
 provides-extras = ["raster", "basemap", "rust", "stac", "stac-rust"]

@@ -33,7 +33,7 @@ rust = ["terra_texture_rs"]
 # Full JSON-Schema validation of your own local STAC catalogs
 # (TerraTexture.local_stac). Built-in structural checks need neither.
 stac = [
-    "stac-validator",
+    "stac-valid",  # formerly published as stac-validator; still imported as stac_validator
 ]
 # Same, with the Rust stac-rs validator (`rustac validate`): much faster
 # on catalogs with thousands of items.
