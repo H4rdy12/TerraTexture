@@ -35,6 +35,10 @@ on:
         options: [new, sample, none, all]
         default: new
 
+permissions:
+  contents: read
+  actions: write
+
 concurrency:
   group: opentopography-coverage   # never two runs updating the manifest at once
   cancel-in-progress: false
