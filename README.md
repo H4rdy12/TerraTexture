@@ -335,6 +335,8 @@ Or via the CLI:
 uv run terratexture curvature                       # synthetic demo DEM
 uv run terratexture curvature path/to/dem.tif --out relief.png
 uv run terratexture basemap path/to/arcticdem_tile.tar.gz --out relief.png
+uv run terratexture basemap strip_dem.tif --imagery strip_V123.tif --imagery-bands 3 2 1 \
+    --target-crs EPSG:32622 --out strip.png           # your own imagery instead of web tiles
 uv run terratexture ot list --aoi -121.8 36.5 -121.6 36.7   # OpenTopography datasets here
 uv run terratexture ot fetch SRTM_GL1 -121.8 36.5 -121.6 36.7 --out srtm.tif
 ```
@@ -429,6 +431,14 @@ fig, ax, layers = plot_dem_basemap_luminosity_relief(
     imagery_bands=(3, 2, 1),            # ASTER VNIR false colour; None = RGB / bands 1-3
     imagery_attribution="ASTER L1A (c) NASA/METI",
 )
+```
+
+From the command line:
+
+```bash
+terratexture basemap AST_20100815_Z.tif --imagery AST_20100815_V123.tif \
+    --imagery-bands 3 2 1 --imagery-stretch 0,4000 \
+    --attribution "ASTER L1A (c) NASA/METI" --target-crs EPSG:32622 --out strip.png
 ```
 
 The imagery is warped onto the DEM grid and converted to RGBA

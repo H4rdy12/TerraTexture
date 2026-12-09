@@ -6,6 +6,7 @@ Command-line entry point: `terratexture` / `python -m TerraTexture`.
 |---|---|
 | `terratexture curvature DEM_PATH` | `plot_dem_curvature_softlight()` |
 | `terratexture basemap DEM_PATH` | `plot_dem_basemap_luminosity_relief()` |
+| `terratexture basemap DEM_PATH --imagery IMG [IMG ...]` | same, draped over your own imagery instead of web tiles |
 | `terratexture opentopography list [--aoi ...]` | list OpenTopography datasets (optionally covering an AOI) |
 | `terratexture opentopography products DATASET` | list a dataset's product variants (DTM, DSM, ...) |
 | `terratexture opentopography fetch DATASET ...` | read an AOI from a dataset into a GeoTIFF |
@@ -115,6 +116,21 @@ def _run_local_stac(args):
     return 0
 
 
+def _imagery_stretch(value):
+    """Parse --imagery-stretch: a stretch name, or LOW,HIGH for a fixed range."""
+    if value in ("auto", "percentile", "minmax", "none"):
+        return value
+    try:
+        low, high = (float(v) for v in value.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"expected auto, percentile, minmax, none or LOW,HIGH (e.g. 0,4000); got {value!r}"
+        ) from None
+    if not low < high:
+        raise argparse.ArgumentTypeError(f"LOW must be less than HIGH; got {value!r}")
+    return low, high
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="terratexture",
@@ -141,6 +157,21 @@ def main(argv=None):
     p_base.add_argument("--target-crs", default="EPSG:3413")
     p_base.add_argument("--out", dest="out_png", default=None, help="Save figure to this PNG path.")
     p_base.add_argument("--no-show", action="store_true", help="Don't open an interactive window.")
+    p_base.add_argument(
+        "--imagery", nargs="+", metavar="IMG", default=None,
+        help="Your own imagery file(s) to drape instead of web tiles (any CRS; several are "
+             "mosaicked, first valid pixel wins). Doesn't need contextily.",
+    )
+    p_base.add_argument(
+        "--imagery-bands", nargs="+", type=int, metavar="B", default=None,
+        help="1-based bands of --imagery to show: three for RGB/false colour (e.g. 3 2 1 for ASTER), "
+             "one for greyscale. Default: labelled RGB, else bands 1-3, else band 1.",
+    )
+    p_base.add_argument(
+        "--imagery-stretch", type=_imagery_stretch, default="auto", metavar="{auto,percentile,minmax,none,LOW,HIGH}",
+        help="How --imagery values map to brightness (default auto: uint8 as-is, others 2-98%% percentile).",
+    )
+    p_base.add_argument("--attribution", default=None, help="Credit text drawn on the map for --imagery.")
 
     p_ot = sub.add_parser(
         "opentopography", aliases=["ot"],
@@ -241,16 +272,32 @@ def main(argv=None):
         )
 
     elif args.command == "basemap":
-        from .basemap import plot_dem_basemap_luminosity_relief
+        from .basemap import BasemapFetchError, plot_dem_basemap_luminosity_relief
+        from .imagery import ImageryReadError
+        from .io import DEMReadError
 
-        plot_dem_basemap_luminosity_relief(
-            dem_path=args.dem_path,
-            azimuth=args.azimuth,
-            altitude=args.altitude,
-            target_crs=args.target_crs,
-            out_fig=args.out_png,
-            show=not args.no_show,
-        )
+        if args.imagery is None and (
+            args.imagery_bands is not None or args.imagery_stretch != "auto" or args.attribution is not None
+        ):
+            parser.error("--imagery-bands, --imagery-stretch and --attribution need --imagery")
+        try:
+            plot_dem_basemap_luminosity_relief(
+                dem_path=args.dem_path,
+                azimuth=args.azimuth,
+                altitude=args.altitude,
+                target_crs=args.target_crs,
+                out_fig=args.out_png,
+                show=not args.no_show,
+                imagery=args.imagery,
+                imagery_bands=args.imagery_bands,
+                imagery_stretch=args.imagery_stretch,
+                imagery_attribution=args.attribution,
+            )
+        except (ValueError, DEMReadError, ImageryReadError, BasemapFetchError) as exc:
+            # Bad band numbers, imagery without a CRS, unreadable files, no
+            # tiles: one line, no traceback.
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     elif args.command in ("opentopography", "ot"):
         from .io import DEMReadError
