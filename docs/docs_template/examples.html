@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TerraTexture &mdash; Examples</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css" />
+  <style>
+    /* Scene picker + one shared before/after viewer. Scenes come from
+       docs/examples/scenes.json and the images from the docs-examples
+       release, both put in by build_docs.py ({{EXAMPLES_JSON}}). */
+
+    [hidden] { display: none !important; }
+
+    /* ---- picker ---- */
+    .picker {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.9rem;
+      margin-bottom: 1.5rem;
+    }
+    @media (max-width: 760px) { .picker { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 420px) { .picker { grid-template-columns: 1fr; } }
+
+    .tile {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      display: grid;
+      grid-template-rows: auto 1fr;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(34, 38, 42, 0.06);
+      transition: border-color 0.15s, transform 0.15s;
+    }
+    .tile:hover { border-color: var(--border-hover); transform: translateY(-2px); }
+    .tile:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .tile[aria-pressed="true"] { border-color: var(--green); box-shadow: 0 0 0 2px var(--green); }
+
+    .thumb { position: relative; aspect-ratio: 4 / 3; max-width: 100%; background: var(--bg-surface); overflow: hidden; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .scenario {
+      position: absolute;
+      left: 0.55rem;
+      top: 0.55rem;
+      font-family: var(--mono);
+      font-size: 0.62rem;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #fff;
+      background: rgba(20, 24, 27, 0.62);
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .pending {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      background: repeating-radial-gradient(circle at 35% 60%, #e4e7e1 0 9px, #d7dbd3 9px 10px);
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      color: var(--text-muted);
+    }
+    .pending span { background: var(--bg-card); border: 1px dashed var(--border); border-radius: 6px; padding: 0.35rem 0.6rem; }
+
+    .tile-body { padding: 0.7rem 0.85rem 0.85rem; display: grid; gap: 0.35rem; align-content: start; }
+    .tile-name { font-weight: 500; font-size: 1rem; line-height: 1.3; color: var(--text-primary); }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+    .chip {
+      font-family: var(--mono);
+      font-size: 0.6rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid rgba(36, 68, 89, 0.28);
+      background: rgba(36, 68, 89, 0.07);
+      color: var(--blue);
+    }
+    .chip.data { border-color: var(--tag-border); background: var(--tag-bg); color: var(--tag-text); }
+
+    /* ---- viewer ---- */
+    .viewer {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 1px 3px rgba(34, 38, 42, 0.06);
+      overflow: hidden;
+      scroll-margin-top: 80px;
+    }
+    .stage { background: #22262a; display: grid; place-items: center; }
+    /* Both images come from one grid at one size, so they fill one box with
+       the scene's aspect ratio. Each sits in a screen-sized layer; the slider
+       clips the top layer and zoom/pan moves both images identically. */
+    .compare {
+      --pos: 50%;
+      --ratio: 1.333;
+      position: relative;
+      width: min(100%, calc(72vh * var(--ratio)));
+      aspect-ratio: var(--ratio);
+      max-width: 100%;
+      overflow: hidden;
+      user-select: none;
+      touch-action: pan-y;
+      cursor: ew-resize;
+    }
+    .compare.zoomed { touch-action: none; cursor: grab; }
+    .compare.panning { cursor: grabbing; }
+    .layer { position: absolute; inset: 0; overflow: hidden; }
+    .layer.after { clip-path: inset(0 calc(100% - var(--pos)) 0 0); }
+    .layer img {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      transform-origin: 0 0;
+      -webkit-user-drag: none;
+      pointer-events: none;
+    }
+    .compare .pending { position: absolute; inset: 0; }
+    .sr-range { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: var(--pos);
+      width: 2px;
+      margin-left: -1px;
+      background: #fff;
+      box-shadow: 0 0 6px rgba(0, 0, 0, 0.5);
+      pointer-events: none;
+    }
+    .compare:focus-within .divider { background: #7cc58c; }
+    .handle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 38px;
+      height: 38px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: #fff;
+      color: var(--blue);
+      display: grid;
+      place-items: center;
+      font-size: 1rem;
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+    }
+    .overlay-label {
+      position: absolute;
+      font-family: var(--mono);
+      font-size: 0.62rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #fff;
+      background: rgba(20, 24, 27, 0.62);
+      padding: 2px 8px;
+      border-radius: 4px;
+      pointer-events: none;
+    }
+    .side-left { top: 0.7rem; left: 0.7rem; }
+    .side-right { top: 0.7rem; right: 0.7rem; }
+    /* Top centre: the bottom-left corner holds the credits stamped on the image. */
+    .zoom-hint { top: 0.7rem; left: 50%; transform: translateX(-50%); letter-spacing: 0.04em; white-space: nowrap; }
+    @media (max-width: 520px) { .zoom-hint { display: none; } }
+    .zoom-ui {
+      position: absolute;
+      right: 0.7rem;
+      bottom: 0.7rem;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      background: rgba(20, 24, 27, 0.72);
+      border-radius: 6px;
+      padding: 2px;
+    }
+    .zoom-ui button {
+      all: unset;
+      cursor: pointer;
+      width: 30px;
+      height: 30px;
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font: 600 1rem var(--mono);
+      border-radius: 4px;
+    }
+    .zoom-ui button:hover { background: rgba(255, 255, 255, 0.14); }
+    .zoom-ui button:focus-visible { outline: 2px solid #7cc58c; }
+    .zoom-ui button[disabled] { opacity: 0.35; cursor: default; }
+    .zoom-ui .level { min-width: 3.2rem; text-align: center; color: #fff; font: 600 0.66rem var(--mono); font-variant-numeric: tabular-nums; }
+
+    .info {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+      gap: 1.25rem 2rem;
+      padding: 1.25rem 1.4rem 1.4rem;
+    }
+    @media (max-width: 760px) { .info { grid-template-columns: 1fr; } }
+    .info h2 { margin: 0.35rem 0 0.4rem; font-size: 1.3rem; font-weight: 500; letter-spacing: -0.01em; }
+    .info p { color: var(--text-muted); font-size: 0.9rem; line-height: 1.7; max-width: 62ch; }
+    .meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.35rem 0.9rem; font-size: 0.84rem; align-content: start; }
+    .meta dt { font-family: var(--mono); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-dim); padding-top: 0.2rem; }
+    .meta dd { overflow-wrap: anywhere; }
+    .actions {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem;
+      border-top: 1px solid var(--border);
+      padding-top: 1rem;
+    }
+    .btn {
+      font: 600 0.72rem var(--mono);
+      letter-spacing: 0.03em;
+      color: var(--blue);
+      background: var(--bg-card);
+      border: 1px solid rgba(36, 68, 89, 0.28);
+      border-radius: 6px;
+      padding: 0.45rem 0.75rem;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--bg-hover); }
+    .btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .btn[disabled], .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+    .spacer { flex: 1; }
+    .counter { font-family: var(--mono); font-size: 0.72rem; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+    pre {
+      grid-column: 1 / -1;
+      background: #22262a;
+      color: #e6e8e3;
+      font: 0.76rem/1.6 var(--mono);
+      padding: 0.85rem 1rem;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    .note { font-size: 0.82rem; color: var(--text-muted); line-height: 1.7; max-width: 760px; margin-top: 1.5rem; }
+    .note code { font-family: var(--mono); font-size: 0.78rem; color: var(--blue); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .tile, .tile:hover { transition: none; transform: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="header-left">
+      <img src="logo.jpg" alt="TerraTexture" />
+      <span class="header-wordmark">docs<span>/</span>examples</span>
+    </div>
+    <nav class="header-nav" aria-label="Docs sections">
+      <a href="index.html">Overview</a>
+      <a href="api/TerraTexture.html">API</a>
+      <a href="examples.html" aria-current="page">Examples</a>
+      <a href="datasets.html">Datasets</a>
+    </nav>
+    <span class="header-right">built {{BUILD_DATE}}</span>
+  </header>
+
+  <div class="hero">
+    <div class="hero-eyebrow">Examples</div>
+    <h1>Every landscape, one <em>texture</em></h1>
+    <p>Pick a scene to compare the plain basemap with TerraTexture&rsquo;s curvature relief. Drag the slider, or focus it and use the arrow keys. Zoom with the buttons, a double-click, a pinch, or Ctrl/&#8984; + scroll.</p>
+  </div>
+
+  <main>
+    <div class="section-label">Scenes</div>
+    <div class="picker" id="picker" role="group" aria-label="Choose a scene"></div>
+
+    <section class="viewer" id="viewer" aria-live="polite">
+      <div class="stage">
+        <div class="compare" id="compare">
+          <div class="layer before"><img id="img-before" alt="" draggable="false"></div>
+          <div class="layer after"><img id="img-after" alt="" draggable="false"></div>
+          <div class="pending" id="stage-pending" hidden><span>Render pending</span></div>
+          <input type="range" class="sr-range" id="slider" min="0" max="100" value="50" aria-label="Compare TerraTexture relief with the plain basemap">
+          <div class="divider"><div class="handle" aria-hidden="true">&#8596;</div></div>
+          <span class="overlay-label side-left">TerraTexture</span>
+          <span class="overlay-label side-right">Basemap</span>
+          <span class="overlay-label zoom-hint" id="zoom-hint">Double-click or pinch to zoom</span>
+          <div class="zoom-ui" id="zoom-ui">
+            <button type="button" id="zoom-out" aria-label="Zoom out">&minus;</button>
+            <span class="level" id="zoom-level" aria-live="polite">100%</span>
+            <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+            <button type="button" id="zoom-reset" aria-label="Reset zoom">&#8634;</button>
+          </div>
+        </div>
+      </div>
+      <div class="info">
+        <div>
+          <div class="chips" id="v-chips"></div>
+          <h2 id="v-name"></h2>
+          <p id="v-caption"></p>
+        </div>
+        <dl class="meta">
+          <dt>Elevation</dt><dd id="v-elev"></dd>
+          <dt>Basemap</dt><dd id="v-base"></dd>
+        </dl>
+        <pre id="v-code" hidden></pre>
+        <div class="actions">
+          <button class="btn" id="btn-code" type="button" aria-expanded="false">Reproduce</button>
+          <a class="btn" id="btn-full" href="#" target="_blank" rel="noopener">Full resolution &#8599;</a>
+          <span class="spacer"></span>
+          <span class="counter" id="v-count"></span>
+          <button class="btn" id="btn-prev" type="button">&lsaquo; Prev</button>
+          <button class="btn" id="btn-next" type="button">Next &rsaquo;</button>
+        </div>
+      </div>
+    </section>
+
+    <p class="note">Each scene is defined in <code>docs/examples/scenes.json</code> and rendered by <code>examples/gallery.py</code>. Every image carries its credits in the corner: the basemap provider&rsquo;s and the elevation data&rsquo;s, read from the licence tags TerraTexture writes into each DEM. See the <a href="datasets.html">Datasets</a> page for every source&rsquo;s licence.</p>
+  </main>
+
+  <footer>
+    <span>Generated with <a href="https://pdoc.dev" target="_blank">pdoc</a></span>
+    <span>{{BUILD_DATE}}</span>
+  </footer>
+
+  <script id="examples-data" type="application/json">{{EXAMPLES_JSON}}</script>
+  <script>
+  (function () {
+    var SCENES = JSON.parse(document.getElementById("examples-data").textContent);
+    if (!SCENES.length) return;
+    var MAX_ZOOM = 4, HI_AT = 1.3;
+    var picker = document.getElementById("picker");
+    var compare = document.getElementById("compare");
+    var slider = document.getElementById("slider");
+    var imgBefore = document.getElementById("img-before");
+    var imgAfter = document.getElementById("img-after");
+    var code = document.getElementById("v-code");
+    var btnCode = document.getElementById("btn-code");
+    var btnFull = document.getElementById("btn-full");
+    var current = 0;
+    var view = { s: 1, x: 0, y: 0 };
+    var pointers = new Map(), gesture = null, hiLoaded = false;
+
+    function el(tag, cls, text) {
+      var e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      return e;
+    }
+    function chips(s) {
+      var wrap = el("div", "chips");
+      (s.chips || []).forEach(function (c, j) { wrap.appendChild(el("span", "chip" + (j === 0 ? " data" : ""), c)); });
+      return wrap;
+    }
+
+    // ---- picker ----
+    SCENES.forEach(function (s, i) {
+      var b = el("button", "tile");
+      b.type = "button";
+      b.setAttribute("aria-pressed", "false");
+      var thumb = el("div", "thumb");
+      if (s.rendered) {
+        var img = el("img");
+        img.src = "examples/" + s.slug + "_thumb.webp";
+        img.alt = "";
+        img.loading = "lazy";
+        img.width = 480;
+        img.height = 360;
+        thumb.appendChild(img);
+      } else {
+        var p = el("div", "pending");
+        p.appendChild(el("span", null, "Render pending"));
+        thumb.appendChild(p);
+      }
+      thumb.appendChild(el("span", "scenario", s.scenario));
+      var body = el("div", "tile-body");
+      body.appendChild(el("div", "tile-name", s.name));
+      body.appendChild(chips(s));
+      b.appendChild(thumb);
+      b.appendChild(body);
+      b.addEventListener("click", function () { select(i, true); });
+      picker.appendChild(b);
+    });
+
+    // ---- view (zoom / pan) ----
+    function box() { var r = compare.getBoundingClientRect(); return { w: r.width, h: r.height, left: r.left, top: r.top }; }
+    function setPos(pct) {
+      pct = Math.max(0, Math.min(100, pct));
+      slider.value = pct;
+      compare.style.setProperty("--pos", pct + "%");
+    }
+    function applyView() {
+      var d = box();
+      view.s = Math.max(1, Math.min(MAX_ZOOM, view.s));
+      view.x = Math.min(0, Math.max(d.w - d.w * view.s, view.x));
+      view.y = Math.min(0, Math.max(d.h - d.h * view.s, view.y));
+      imgBefore.style.transform = imgAfter.style.transform =
+        "translate(" + view.x + "px," + view.y + "px) scale(" + view.s + ")";
+      var zoomed = view.s > 1.001;
+      compare.classList.toggle("zoomed", zoomed);
+      document.getElementById("zoom-level").textContent = Math.round(view.s * 100) + "%";
+      document.getElementById("zoom-out").disabled = !zoomed;
+      document.getElementById("zoom-in").disabled = view.s >= MAX_ZOOM - 0.001;
+      document.getElementById("zoom-hint").hidden = zoomed || !SCENES[current].rendered;
+      if (view.s >= HI_AT) loadHi();
+    }
+    // Zoom so the image point under (cx, cy) stays under it.
+    function zoomAt(scale, cx, cy) {
+      var d = box();
+      if (cx == null) { cx = d.w / 2; cy = d.h / 2; }
+      scale = Math.max(1, Math.min(MAX_ZOOM, scale));
+      var k = scale / view.s;
+      view.x = cx - (cx - view.x) * k;
+      view.y = cy - (cy - view.y) * k;
+      view.s = scale;
+      applyView();
+    }
+    function resetView() { view = { s: 1, x: 0, y: 0 }; applyView(); }
+    function loadHi() {
+      var s = SCENES[current];
+      if (hiLoaded || !s.rendered || !s.hi) return;
+      hiLoaded = true;
+      [[imgBefore, "_basemap_hi.webp"], [imgAfter, "_relief_hi.webp"]].forEach(function (pair) {
+        var probe = new Image();
+        probe.onload = function () { if (SCENES[current] === s) pair[0].src = probe.src; };
+        probe.src = "examples/" + s.slug + pair[1];
+      });
+    }
+
+    // ---- scene selection ----
+    function select(i, scroll) {
+      current = (i + SCENES.length) % SCENES.length;
+      var s = SCENES[current];
+      picker.querySelectorAll(".tile").forEach(function (t, j) { t.setAttribute("aria-pressed", j === current ? "true" : "false"); });
+      compare.style.setProperty("--ratio", s.rendered ? s.width / s.height : 4 / 3);
+      document.getElementById("stage-pending").hidden = s.rendered;
+      document.getElementById("zoom-ui").hidden = !s.rendered;
+      imgBefore.hidden = imgAfter.hidden = !s.rendered;
+      hiLoaded = false;
+      if (s.rendered) {
+        imgBefore.src = "examples/" + s.slug + "_basemap.webp";
+        imgAfter.src = "examples/" + s.slug + "_relief.webp";
+        imgBefore.alt = s.name + ", basemap only";
+        imgAfter.alt = s.name + " with TerraTexture relief";
+      }
+      btnFull.href = s.rendered ? "examples/" + s.slug + (s.hi ? "_relief_hi.webp" : "_relief.webp") : "#";
+      btnFull.setAttribute("aria-disabled", s.rendered ? "false" : "true");
+      resetView();
+      setPos(50);
+      var chipRow = document.getElementById("v-chips");
+      chipRow.replaceWith(chips(s));
+      document.querySelector(".info .chips").id = "v-chips";
+      document.getElementById("v-name").textContent = s.name;
+      document.getElementById("v-caption").textContent = s.caption;
+      document.getElementById("v-elev").textContent = s.elevation;
+      document.getElementById("v-base").textContent = s.basemap;
+      document.getElementById("v-count").textContent = (current + 1) + " / " + SCENES.length;
+      code.textContent = "uv run python examples/gallery.py " + s.slug;
+      try { history.replaceState(null, "", "#" + s.slug.replace(/_/g, "-")); } catch (e) {}
+      if (scroll) {
+        var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        document.getElementById("viewer").scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "nearest" });
+      }
+    }
+
+    // ---- input ----
+    slider.addEventListener("input", function () { setPos(+slider.value); });
+    slider.addEventListener("keydown", function (e) {
+      if (e.key === "+" || e.key === "=") { zoomAt(view.s * 1.5); e.preventDefault(); }
+      if (e.key === "-") { zoomAt(view.s / 1.5); e.preventDefault(); }
+    });
+    compare.addEventListener("pointerdown", function (e) {
+      if (e.target.closest(".zoom-ui") || !SCENES[current].rendered) return;
+      compare.setPointerCapture(e.pointerId);
+      slider.focus({ preventScroll: true });
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        var p = Array.from(pointers.values());
+        gesture = { type: "pinch", dist: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), s: view.s };
+        return;
+      }
+      var d = box();
+      var nearHandle = Math.abs(e.clientX - d.left - d.w * slider.value / 100) < 26;
+      if (view.s > 1.001 && !nearHandle) {
+        gesture = { type: "pan", x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+        compare.classList.add("panning");
+      } else {
+        gesture = { type: "slide" };
+        setPos((e.clientX - d.left) / d.w * 100);
+      }
+    });
+    compare.addEventListener("pointermove", function (e) {
+      if (!pointers.has(e.pointerId) || !gesture) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      var d = box();
+      if (gesture.type === "pinch" && pointers.size === 2) {
+        var p = Array.from(pointers.values());
+        var dist = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+        zoomAt(gesture.s * dist / gesture.dist, (p[0].x + p[1].x) / 2 - d.left, (p[0].y + p[1].y) / 2 - d.top);
+      } else if (gesture.type === "pan") {
+        view.x = gesture.vx + e.clientX - gesture.x;
+        view.y = gesture.vy + e.clientY - gesture.y;
+        applyView();
+      } else if (gesture.type === "slide") {
+        setPos((e.clientX - d.left) / d.w * 100);
+      }
+    });
+    function endPointer(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size === 0) { gesture = null; compare.classList.remove("panning"); }
+    }
+    compare.addEventListener("pointerup", endPointer);
+    compare.addEventListener("pointercancel", endPointer);
+    compare.addEventListener("dblclick", function (e) {
+      if (e.target.closest(".zoom-ui") || !SCENES[current].rendered) return;
+      var d = box();
+      if (view.s > 1.001) resetView(); else zoomAt(2.5, e.clientX - d.left, e.clientY - d.top);
+    });
+    // Ctrl/Cmd + wheel (and trackpad pinch, sent as ctrl+wheel) zooms;
+    // a plain wheel still scrolls the page.
+    compare.addEventListener("wheel", function (e) {
+      if (!(e.ctrlKey || e.metaKey) || !SCENES[current].rendered) return;
+      e.preventDefault();
+      var d = box();
+      zoomAt(view.s * Math.exp(-e.deltaY * 0.0025), e.clientX - d.left, e.clientY - d.top);
+    }, { passive: false });
+    document.getElementById("zoom-in").addEventListener("click", function () { zoomAt(view.s * 1.5); });
+    document.getElementById("zoom-out").addEventListener("click", function () { zoomAt(view.s / 1.5); });
+    document.getElementById("zoom-reset").addEventListener("click", resetView);
+    window.addEventListener("resize", resetView);
+    btnCode.addEventListener("click", function () {
+      code.hidden = !code.hidden;
+      btnCode.setAttribute("aria-expanded", String(!code.hidden));
+    });
+    document.getElementById("btn-prev").addEventListener("click", function () { select(current - 1, false); });
+    document.getElementById("btn-next").addEventListener("click", function () { select(current + 1, false); });
+
+    // ---- start: the scene in the URL, else the first rendered one ----
+    function fromHash() {
+      var slug = (location.hash || "").slice(1).replace(/-/g, "_");
+      var i = SCENES.findIndex(function (s) { return s.slug === slug; });
+      if (i >= 0) return i;
+      i = SCENES.findIndex(function (s) { return s.rendered; });
+      return i >= 0 ? i : 0;
+    }
+    window.addEventListener("hashchange", function () { select(fromHash(), false); });
+    select(fromHash(), false);
+  })();
+  </script>
+
+</body>
+</html>

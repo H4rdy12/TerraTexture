@@ -1,0 +1,145 @@
+{
+ "_about": "Scenes for the docs' Examples page. Each entry says how examples/gallery.py renders it ('render') and what the page shows ('page'). Images are not stored in git: gallery.py --pack writes docs-examples.zip, which is attached to a GitHub Release and downloaded by the docs build. See docs/examples/README.md.",
+ "scenes": [
+  {
+   "slug": "fuji",
+   "render": {
+    "opentopography": {"dataset": "AW3D30", "bounds": [138.58, 35.29, 138.86, 35.47], "target_crs": "EPSG:32654"},
+    "basemap": "Esri.WorldImagery"
+   },
+   "page": {
+    "scenario": "Volcano",
+    "name": "Mount Fuji, Japan",
+    "chips": ["DSM", "Stereo optical", "30 m"],
+    "caption": "The radial gullies scoring the upper cone, the summit crater and the Hōei crater on the south-east flank all come through the satellite imagery, as do the small flank cones on the north-west slopes.",
+    "elevation": "ALOS World 3D 30 m (AW3D30), ©JAXA, via OpenTopography, used under JAXA's terms (credit required)",
+    "basemap": "Esri World Imagery"
+   }
+  },
+  {
+   "slug": "grand_canyon",
+   "render": {
+    "opentopography": {"dataset": "COP30", "bounds": [-112.35, 35.98, -111.85, 36.28], "target_crs": "EPSG:32612"},
+    "basemap": "OpenTopoMap",
+    "relief_strength": 0.8
+   },
+   "page": {
+    "scenario": "Canyon",
+    "name": "Grand Canyon, Arizona",
+    "chips": ["DSM", "Radar", "30 m"],
+    "caption": "A topographic map already carries its own hill shading. Curvature sharpens the canyon's stepped cliff bands and the side canyons cut back into the Kaibab Plateau, while the map's colours and labels stay legible.",
+    "elevation": "Copernicus GLO-30 DSM, via OpenTopography",
+    "basemap": "OpenTopoMap"
+   }
+  },
+  {
+   "slug": "helheim",
+   "render": {
+    "local": {"path": "helheim_dem_32m.tif", "credit": "ArcticDEM, Polar Geospatial Center (CC BY 4.0)"},
+    "basemap": "Esri.WorldImagery"
+   },
+   "page": {
+    "scenario": "Glacier",
+    "name": "Helheim Glacier, Greenland",
+    "chips": ["DSM", "Stereo mosaic", "32 m"],
+    "caption": "Over ice the imagery is close to uniform white. The relief brings out the crevasse fields where the tributaries meet, the flow stripes running down to the calving front, and the undulations of the ice sheet inland.",
+    "elevation": "ArcticDEM 32 m mosaic, Polar Geospatial Center (CC BY 4.0)",
+    "basemap": "Esri World Imagery"
+   }
+  },
+  {
+   "slug": "drygalski",
+   "render": {
+    "local": {"path": "drygalski_dem_32m.tif", "credit": "REMA, Polar Geospatial Center (CC BY 4.0)"},
+    "basemap": "Esri.WorldShadedRelief",
+    "max_zoom": 10,
+    "relief_strength": 0.8
+   },
+   "page": {
+    "scenario": "Ice sheet",
+    "name": "Drygalski Glacier, Antarctic Peninsula",
+    "chips": ["DSM", "Stereo mosaic", "32 m"],
+    "caption": "Global shaded-relief tiles are coarse this far south. The REMA mosaic supplies the detail the basemap lacks: the plateau edge, the steep icefalls feeding the glacier, and the outlet into the sea.",
+    "elevation": "REMA 32 m mosaic, Polar Geospatial Center (CC BY 4.0)",
+    "basemap": "Esri World Shaded Relief"
+   }
+  },
+  {
+   "slug": "edinburgh",
+   "render": {
+    "lidar": {"source": "scotland", "bounds": [323000, 671000, 329000, 675000], "bounds_crs": "EPSG:27700", "res": 1.25},
+    "basemap": "Esri.WorldTopoMap",
+    "relief_strength": 0.7
+   },
+   "page": {
+    "scenario": "Old city",
+    "name": "Edinburgh, Scotland",
+    "chips": ["DSM", "Airborne lidar", "50 cm"],
+    "caption": "Airborne lidar keeps every rooftop and tree. Tenements line the Royal Mile down from the Castle on its rock, the Waverley Station roof and the New Town's terraces stand out north of Princes Street Gardens, and the city gives way to Arthur's Seat and Salisbury Crags.",
+    "elevation": "Scottish Public Sector LiDAR, Phase 5 (Open Government Licence v3.0)",
+    "basemap": "Esri World Topo Map"
+   }
+  },
+  {
+   "slug": "new_york",
+   "render": {
+    "lidar": {"source": "usgs_3dep_points", "workunit": "NY_NewYorkCity", "bounds": [582500, 4505500, 588000, 4516500], "bounds_crs": "EPSG:26918", "target_crs": "EPSG:26918", "res": 2.0},
+    "basemap": "Esri.WorldStreetMap"
+   },
+   "page": {
+    "scenario": "High-rise",
+    "name": "New York City",
+    "chips": ["DSM", "Airborne lidar", "2 m"],
+    "caption": "Gridded straight from the USGS point cloud, keeping the highest return in each 2 m cell, so every rooftop is there: the towers of Midtown and the Financial District, Madison Square Garden's round roof, the Hudson piers, and single trees across Central Park.",
+    "elevation": "USGS 3DEP lidar point cloud NY_NewYorkCity (public domain)",
+    "basemap": "Esri World Street Map"
+   }
+  },
+  {
+   "slug": "matterhorn",
+   "render": {
+    "lidar": {"source": "switzerland", "bounds": [7.62, 45.968, 7.70, 46.012], "bounds_crs": "EPSG:4326", "res": 1.5},
+    "basemap": "Esri.WorldImagery"
+   },
+   "page": {
+    "scenario": "Alpine",
+    "name": "Matterhorn, Switzerland",
+    "chips": ["DSM", "Airborne lidar", "50 cm"],
+    "caption": "The Swiss national lidar at half-metre detail, looking down on the Matterhorn from the north: the summit sits near the bottom edge, its north face in shadow, with the glaciers and moraines below it.",
+    "elevation": "swisstopo swissSURFACE3D Raster (free use, credit required)",
+    "basemap": "Esri World Imagery"
+   }
+  },
+  {
+   "slug": "amsterdam",
+   "render": {
+    "lidar": {"source": "netherlands", "bounds": [119500, 485500, 123500, 488500], "bounds_crs": "EPSG:28992", "res": 1.0},
+    "basemap": "Esri.WorldGrayCanvas"
+   },
+   "page": {
+    "scenario": "Delta city",
+    "name": "Amsterdam, Netherlands",
+    "chips": ["DSM", "Airborne lidar", "50 cm"],
+    "caption": "A city with almost no natural relief, so the buildings make all the texture: the canal rings, the rows of narrow houses and the bridges between them.",
+    "elevation": "Actueel Hoogtebestand Nederland, AHN (CC0)",
+    "basemap": "Esri World Light Gray Canvas"
+   }
+  },
+  {
+   "slug": "wellington",
+   "render": {
+    "lidar": {"source": "new_zealand", "bounds": [174.757, -41.30, 174.793, -41.27], "bounds_crs": "EPSG:4326", "res": 1.0},
+    "basemap": "Esri.WorldImagery",
+    "max_zoom": 16
+   },
+   "page": {
+    "scenario": "Coast",
+    "name": "Wellington, New Zealand",
+    "chips": ["DSM", "Airborne lidar", "1 m"],
+    "caption": "The harbour city on its steep hills, from New Zealand's national lidar programme: the ridges behind the city, the waterfront and the buildings in between.",
+    "elevation": "LINZ LiDAR 1 m DSM (CC BY 4.0)",
+    "basemap": "Esri World Imagery"
+   }
+  }
+ ]
+}

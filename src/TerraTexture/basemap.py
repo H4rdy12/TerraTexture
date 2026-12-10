@@ -80,6 +80,7 @@ from __future__ import annotations
 
 import logging
 import os
+import textwrap
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
@@ -805,11 +806,16 @@ def _plot(
     ax.set_xticks([])
     ax.set_yticks([])
     if isinstance(attribution, str) and attribution:
-        ax.text(
-            0.01, 0.01, attribution, transform=ax.transAxes,
-            fontsize=6, color="white", ha="left", va="bottom",
+        # Imagery + elevation credits can run to a few hundred characters:
+        # wrap them to the map's width (6 pt text is ~20 characters per inch)
+        # and keep them out of tight_layout, which would otherwise shrink the
+        # map to make room for text running past its edge.
+        text = ax.text(
+            0.01, 0.01, textwrap.fill(attribution, width=max(40, int(figsize[0] * 20))),
+            transform=ax.transAxes, fontsize=6, color="white", ha="left", va="bottom",
             bbox={"facecolor": "black", "alpha": 0.5, "pad": 1, "linewidth": 0},
         )
+        text.set_in_layout(False)
     fig.tight_layout()
 
     if out_fig:

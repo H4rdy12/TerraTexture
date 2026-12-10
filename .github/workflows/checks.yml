@@ -214,6 +214,17 @@ jobs:
       - name: Sync environment (docs + raster + basemap extras)
         run: uv sync --group docs --extra raster --extra basemap
 
+      - name: Download example images
+        # The Examples page's images live in a GitHub Release, not in git
+        # (docs/examples/README.md). If the download fails the docs still
+        # build, with those scenes shown as pending.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXAMPLES_RELEASE: docs-examples-v1
+        run: |
+          gh release download "$EXAMPLES_RELEASE" --pattern docs-examples.zip --dir docs/examples --clobber \
+            || echo "::warning::Could not download docs-examples.zip from release $EXAMPLES_RELEASE; examples will show as pending."
+
       - name: Build docs
         env:
           # pdoc has to actually import TerraTexture to introspect it (this
@@ -225,7 +236,12 @@ jobs:
         # No --rust flag: the Rust docs are built by docs-rust in parallel
         # and merged in by docs-assemble. The landing page's Rust version
         # badge is still filled in here, from rust/Cargo.toml.
-        run: uv run python docs/build_docs.py
+        run: |
+          if [ -f docs/examples/docs-examples.zip ]; then
+            uv run python docs/build_docs.py --examples docs/examples/docs-examples.zip
+          else
+            uv run python docs/build_docs.py
+          fi
 
       - uses: actions/upload-artifact@v7
         with:

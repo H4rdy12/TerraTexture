@@ -617,6 +617,19 @@ def test_dem_file_credit_tag_is_drawn(services: SimpleNamespace, tmp_path: Path)
     assert layers["dem_attribution"] == "Test Survey, via OpenTopography (CC BY 4.0)"
 
 
+def test_long_credit_is_wrapped_and_does_not_shrink_the_map(services: SimpleNamespace) -> None:
+    """A long combined credit wraps inside the map instead of squashing it."""
+    provider = SimpleNamespace(name="Long", attribution="Tiles (C) Someone -- " + "contributor, " * 40)
+
+    fig, ax, _layers = _run(source=provider, figsize=(6, 6))
+    short_fig, short_ax, _ = _run(figsize=(6, 6))
+
+    lines = ax.texts[0].get_text().split("\n")
+    assert len(lines) > 1 and max(len(line) for line in lines) <= 120
+    assert not ax.texts[0].get_in_layout()
+    assert ax.get_position().width == pytest.approx(short_ax.get_position().width)
+
+
 def test_untagged_dem_file_has_no_elevation_credit(services: SimpleNamespace, tmp_path: Path) -> None:
     """A DEM without credit tags adds nothing; an empty provider credit draws no box."""
     path = _write_dem(tmp_path / "dem.tif")
