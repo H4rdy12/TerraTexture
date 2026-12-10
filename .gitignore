@@ -20,3 +20,7 @@ rust/uv.lock
 
 # Prevent docs from being saved | spun up on Gihub actions anyway
  docs/site/api/TerraTexture/
+# Docs example images: rendered by examples/gallery.py, shipped as a
+# GitHub Release asset (docs/examples/README.md), never committed
+docs/examples/build/
+docs/examples/docs-examples.zip

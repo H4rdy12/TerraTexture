@@ -9,12 +9,17 @@ Usage:
     uv run python docs/build_docs.py
     # or, from the repo root with the venv active:
     python docs/build_docs.py
+    # with the example images (a folder or the release zip from
+    # examples/gallery.py; defaults to docs/examples/build/ if present):
+    uv run python docs/build_docs.py --examples docs/examples/docs-examples.zip
 
 Output goes to docs/site/ :
     docs/site/index.html        -- branded landing page (the actual entry point)
     docs/site/logo.jpg          -- project logo
     docs/site/site.css          -- styles shared by the hand-written pages
     docs/site/datasets.html     -- every elevation dataset (table from docs/build_datasets.py)
+    docs/site/examples.html     -- scene picker (docs/examples/scenes.json + images)
+    docs/site/examples/*.webp   -- example images, from --examples
     docs/site/api/*.html        -- pdoc-generated module docs
 
 Open docs/site/index.html directly in a browser, or serve it:
@@ -23,10 +28,13 @@ Open docs/site/index.html directly in a browser, or serve it:
 
 import argparse
 import datetime
+import html as html_lib
+import json
 import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -100,12 +108,87 @@ def build_rust_docs() -> None:
     shutil.copytree(RUST_DIR / "target" / "doc", RUST_OUTPUT_DIR)
 
 
+EXAMPLES_DIR = REPO_ROOT / "docs" / "examples"
+EXAMPLES_BUILD = EXAMPLES_DIR / "build"
+
+
+def install_examples(source: Path | None) -> dict:
+    """
+    Copy the example images into docs/site/examples/ and return their
+    manifest (``{slug: {width, height, ...}}``).
+
+    ``source`` is the folder ``examples/gallery.py`` writes, or the zip it
+    packs for a GitHub Release. ``None`` falls back to docs/examples/build/.
+    Missing images are not an error: those scenes render as "pending", so
+    the docs still build without the release download.
+    """
+    out = OUTPUT_DIR / "examples"
+    out.mkdir(parents=True, exist_ok=True)
+    if source is None:
+        source = EXAMPLES_BUILD if EXAMPLES_BUILD.exists() else None
+    if source is None or not source.exists():
+        print("No example images found (pass --examples); scenes will show as pending.")
+        return {}
+
+    if source.suffix == ".zip":
+        with zipfile.ZipFile(source) as zf:
+            for name in zf.namelist():
+                if Path(name).name == name and name.endswith((".webp", ".json")):  # flat files only
+                    (out / name).write_bytes(zf.read(name))
+    else:
+        for path in source.iterdir():
+            if path.suffix in (".webp", ".json"):
+                shutil.copy(path, out / path.name)
+
+    manifest_path = out / "manifest.json"
+    if not manifest_path.exists():
+        print(f"{source} has no manifest.json; scenes will show as pending.")
+        return {}
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")).get("scenes", {})
+    manifest_path.unlink()  # build input, not part of the site
+    return {slug: entry for slug, entry in manifest.items() if (out / f"{slug}_relief.webp").exists()}
+
+
+def examples_payload(manifest: dict) -> list[dict]:
+    """Scenes for examples.html: scenes.json's page text plus image sizes."""
+    scenes = json.loads((EXAMPLES_DIR / "scenes.json").read_text(encoding="utf-8"))["scenes"]
+    payload = []
+    for scene in scenes:
+        entry = manifest.get(scene["slug"])
+        payload.append({
+            "slug": scene["slug"],
+            **scene["page"],
+            "rendered": entry is not None,
+            "width": entry["width"] if entry else None,
+            "height": entry["height"] if entry else None,
+            "hi": bool(entry and entry.get("hi_width")),
+            "credit": entry.get("credit") if entry else None,
+        })
+    return payload
+
+
+def example_thumbs_html(payload: list[dict], limit: int = 6) -> str:
+    """The landing page's Examples card thumbnail strip (rendered scenes only)."""
+    imgs = [
+        f'<img src="examples/{s["slug"]}_thumb.webp" alt="{html_lib.escape(s["name"])}" loading="lazy" />'
+        for s in payload if s["rendered"]
+    ][:limit]
+    return '<div class="card-thumbs">' + "".join(imgs) + "</div>" if imgs else ""
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build TerraTexture's docs site.")
     parser.add_argument(
         "--rust",
         action="store_true",
         help="also build the Rust API docs into docs/site/rust/ (needs cargo)",
+    )
+    parser.add_argument(
+        "--examples",
+        type=Path,
+        default=None,
+        help="example images: the folder or release zip from examples/gallery.py "
+             "(default: docs/examples/build/ if it exists)",
     )
     args = parser.parse_args()
 
@@ -149,8 +232,17 @@ def main():
     placeholders["{{DATASETS_JSON}}"] = (
         (TEMPLATE_DIR / "datasets.json").read_text(encoding="utf-8").replace("</", "<\\/")
     )
+
+    # -- example scenes: images from --examples, text from scenes.json --
+    payload = examples_payload(install_examples(args.examples))
+    placeholders["{{EXAMPLES_JSON}}"] = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    placeholders["{{EXAMPLE_THUMBS}}"] = example_thumbs_html(payload)
+    placeholders["{{EXAMPLE_COUNT}}"] = str(len(payload))
+    print(f"Examples: {sum(s['rendered'] for s in payload)} of {len(payload)} scenes have images")
+
     pages = [
         ("landing.html", "index.html"),
+        ("examples.html", "examples.html"),
         ("datasets.html", "datasets.html"),
     ]
     for template, output in pages:

@@ -375,6 +375,7 @@
     <nav class="header-nav" aria-label="Docs sections">
       <a href="index.html" aria-current="page">Overview</a>
       <a href="api/TerraTexture.html">API</a>
+      <a href="examples.html">Examples</a>
       <a href="datasets.html">Datasets</a>
     </nav>
     <span class="header-right">built {{BUILD_DATE}}</span>
@@ -434,9 +435,22 @@
  
     </div>
 
-    <div class="section-label">Data</div>
+    <div class="section-label">Examples &amp; data</div>
 
     <div class="cards">
+
+      <!-- Example scenes (examples.html; images from the docs-examples release) -->
+      <a class="card" href="examples.html">
+        <div class="card-header">
+          <span class="card-tag">gallery</span>
+          <span class="card-arrow">&#8599;</span>
+        </div>
+        <h2>Examples</h2>
+        <span class="card-version">{{EXAMPLE_COUNT}} scenes &middot; volcanoes, glaciers, cities &middot; zoomable</span>
+        {{EXAMPLE_THUMBS}}
+        <p>Pick a scene, from Mount Fuji and the Grand Canyon to Edinburgh and New York at building scale, and drag the slider to compare the plain basemap with TerraTexture&rsquo;s relief. Zoom in to see individual buildings in the lidar scenes.</p>
+        <div class="card-footer">Browse examples</div>
+      </a>
 
       <!-- Dataset table (datasets.html, from docs/build_datasets.py) -->
       <a class="card" href="datasets.html">
