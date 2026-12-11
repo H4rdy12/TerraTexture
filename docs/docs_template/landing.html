@@ -513,7 +513,7 @@
     <div class="hero-eyebrow">Documentation</div>
     <h1>Terra<em>Texture</em></h1>
     <p class="pitch">Curvature-driven shaded relief that brings out the texture of terrain.</p>
-    <p>A Python toolkit, with a Rust core, that turns elevation models into relief imagery showing shape, not just height, using open elevation data from around the world.</p>
+    <p>A Python toolkit that joins open elevation data, found through STAC catalogs, with basemap tiles and imagery to make relief that shows shape, not just height. Its heavy maths runs in an optional Rust core.</p>
     <div class="badges">
       <span class="badge">v{{VERSION}}</span>
       <span class="badge">{{PYTHON_REQUIRES}}</span>
@@ -534,22 +534,27 @@
       <div class="section-label">What it is</div>
       <div class="about">
         <div class="about-text">
-          <p>TerraTexture turns a digital elevation model into relief imagery that shows <em>shape</em>, not just height. It computes terrain derivatives (slope, profile and plan curvature, hillshade) and combines them with soft-light and luminosity blend modes, so ridges, gullies, moraines and breaks of slope stand out far more clearly than in a plain hillshade. Plot the result on its own, drape it over a web basemap or your own imagery, or use it as a backdrop for scientific data.</p>
+          <p>TerraTexture turns a digital elevation model into relief imagery that shows <em>shape</em>, not just height. It computes terrain derivatives (slope, profile and plan curvature, hillshade) and combines them with soft-light and luminosity blend modes, so ridges, gullies, moraines and breaks of slope stand out far more clearly than in a plain hillshade.</p>
           <p>It grew out of a plotting tool I built during my PhD. Working with DEMs in polar regions, it seemed a shame not to use them to show the texture of the surfaces they describe: default basemaps hide much of the real topography, especially over ice, where the imagery is often near-uniform white. Rather than burning imagery onto a hillshade, TerraTexture blends the basemap with a composite of curvature, hillshade and elevation, so sharp, high-relief features come out bright and smooth surfaces fall darker.</p>
-          <p>Polar mosaics at 10 m span millions of square kilometres, so the heavy computation runs in a Rust core that releases Python&rsquo;s GIL and uses every CPU core, with a pure numpy/scipy fallback.</p>
+          <p>The aim is to connect open elevation data with basemap imagery. TerraTexture finds and reads DEMs through STAC catalogs (OpenTopography, the Polar Geospatial Center&rsquo;s ArcticDEM and REMA, national lidar archives, or your own catalog), reads only the area you ask for from cloud-optimised files, and drapes the relief over web basemap tiles via contextily or over your own satellite imagery. Only openly licensed or free-to-use elevation data is supported, and every credit is carried through to the map.</p>
+          <p>The project is also an exploration of Rust for geospatial Python. Polar mosaics at 10 m span millions of square kilometres, so curvature, hillshade and blending run in a Rust core (PyO3 and maturin) that releases Python&rsquo;s GIL and uses every CPU core, with a pure numpy/scipy fallback when it isn&rsquo;t built.</p>
         </div>
         <div class="features">
           <div class="feature">
             <h3>Curvature relief</h3>
-            <p>Profile &times; plan curvature and hillshade (Zevenbergen &amp; Thorne, 1987), blended with Photoshop-style soft light and luminosity over any basemap.</p>
+            <p>Profile &times; plan curvature and hillshade (Zevenbergen &amp; Thorne, 1987), blended with Photoshop-style soft light and luminosity.</p>
           </div>
           <div class="feature">
-            <h3>Open data, built in</h3>
-            <p>OpenTopography, ArcticDEM and REMA, and seven national lidar archives, all open or free to use. Credits are written into every file and drawn on every map.</p>
+            <h3>Open elevation meets imagery</h3>
+            <p>OpenTopography, ArcticDEM and REMA, and seven national lidar archives, draped over web basemap tiles (including open ones such as OpenTopoMap) or your own imagery. Credits are written into every file and drawn on every map.</p>
           </div>
           <div class="feature">
-            <h3>Scales up</h3>
-            <p>Fused Rust kernels for the blend math, lazy imports so <code>import TerraTexture</code> stays light, and a command line for scripts and pipelines.</p>
+            <h3>Built on STAC</h3>
+            <p>Searches dynamic STAC APIs, crawls static catalogs, and validates your own local STAC of DEMs, reading only the windows it needs from cloud-optimised GeoTIFFs.</p>
+          </div>
+          <div class="feature">
+            <h3>Exploring Rust</h3>
+            <p>Optional Rust kernels for curvature, hillshade and blending, exposed to Python with PyO3, with lazy imports so <code>import TerraTexture</code> stays light.</p>
           </div>
         </div>
       </div>
