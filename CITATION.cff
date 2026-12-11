@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use TerraTexture in your research or maps, please cite it as below."
+type: software
+title: "TerraTexture"
+abstract: "Curvature-driven shaded relief that brings out the texture of terrain."
+authors:
+  - family-names: "Hardy"
+    given-names: "Dominic"
+version: "0.1.0"
+license: MIT
+repository-code: "https://github.com/H4rdy12/TerraTexture"
+keywords:
+  - DEM
+  - shaded relief
+  - curvature
+  - lidar
+  - cartography

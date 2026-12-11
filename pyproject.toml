@@ -29,6 +29,8 @@ basemap = [
     "rasterio",
     "contextily",
 ]
+# Fused Rust kernels for the blend math (terra_texture_rs). Not on PyPI yet:
+# install from a source checkout (uv sync --extra rust).
 rust = ["terra_texture_rs"]
 # Open national lidar DSMs (TerraTexture.lidar). laspy + lazrs are only
 # needed to grid point clouds (the USGS 3DEP "ept" routine).
@@ -52,8 +54,8 @@ science = [
 stac = [
     "stac-valid",  # formerly published as stac-validator; still imported as stac_validator
 ]
-# Same, with the Rust stac-rs validator (`rustac validate`): much faster
-# on catalogs with thousands of items.
+# STAC validation with the Rust stac-rs validator (`rustac validate`): much
+# faster than `stac` on catalogs with thousands of items.
 stac-rust = [
     "rustac",
 ]

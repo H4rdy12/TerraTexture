@@ -364,13 +364,141 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="site.css" />
+  <style>
+    /* Landing-page sections. Shared look (header, hero, cards, footer) is in
+       site.css. The extras table, Python version, citation and dataset count
+       are filled in by build_docs.py from pyproject.toml, CITATION.cff and
+       datasets.json. */
+    [hidden] { display: none !important; }
+
+    .hero .pitch { font-size: 1.1rem; color: var(--text-primary); max-width: 46ch; margin-bottom: 0.6rem; }
+    .badges { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 1.2rem; }
+    .badge {
+      font: 600 0.66rem var(--mono);
+      padding: 3px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--tag-border);
+      background: var(--tag-bg);
+      color: var(--tag-text);
+    }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.3rem; }
+    .btn {
+      font: 600 0.76rem var(--mono);
+      text-decoration: none;
+      padding: 0.55rem 0.95rem;
+      border-radius: 7px;
+      border: 1px solid var(--blue);
+      color: var(--blue);
+      background: var(--bg-card);
+    }
+    .btn.primary { background: var(--blue); color: #fff; }
+    .btn:hover { background: var(--bg-hover); }
+    .btn.primary:hover { background: var(--blue-hover); }
+    .btn:focus-visible, .tabbar button:focus-visible, .copy:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+    .lp-section { margin-bottom: 3rem; scroll-margin-top: 80px; }
+    .lp-section > p.intro { color: var(--text-muted); max-width: 66ch; margin-bottom: 1.1rem; line-height: 1.7; }
+
+    /* what it is */
+    .about { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 2rem; }
+    @media (max-width: 860px) { .about { grid-template-columns: 1fr; } }
+    .about-text p { color: var(--text-muted); line-height: 1.75; max-width: 64ch; }
+    .about-text p + p { margin-top: 0.9rem; }
+    .features { display: grid; gap: 0.8rem; align-content: start; }
+    .feature { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 0.95rem 1.05rem; }
+    .feature h3 { font-size: 0.95rem; font-weight: 500; margin-bottom: 0.25rem; }
+    .feature p { font-size: 0.86rem; color: var(--text-muted); line-height: 1.65; }
+    .feature code { font-family: var(--mono); font-size: 0.78rem; color: var(--blue); }
+
+    /* tabs + code */
+    .panel { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    .tabbar { display: flex; flex-wrap: wrap; gap: 2px; padding: 0.4rem 0.4rem 0; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+    .tabbar button {
+      all: unset;
+      cursor: pointer;
+      font: 600 0.72rem var(--mono);
+      color: var(--text-muted);
+      padding: 0.5rem 0.85rem;
+      border-radius: 6px 6px 0 0;
+    }
+    .tabbar button[aria-selected="true"] { background: var(--bg-card); color: var(--blue); box-shadow: inset 0 -2px 0 var(--green); }
+    .tabpane { padding: 1rem; display: grid; gap: 0.7rem; }
+    .note-line { font-size: 0.82rem; color: var(--text-muted); }
+    .note-line code, .soon code { font-family: var(--mono); font-size: 0.76rem; color: var(--blue); }
+    .soon {
+      font-size: 0.84rem;
+      color: #6e4b00;
+      background: rgba(196, 140, 20, 0.1);
+      border: 1px solid rgba(196, 140, 20, 0.45);
+      border-radius: 7px;
+      padding: 0.55rem 0.8rem;
+    }
+    .code {
+      position: relative;
+      background: #22262a;
+      color: #e6e8e3;
+      font: 0.8rem/1.65 var(--mono);
+      border-radius: 8px;
+      padding: 0.85rem 4rem 0.85rem 1rem;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .code.wrap { white-space: pre-wrap; }
+    .code .c { color: #9aa39c; }
+    .code .k { color: #8fcf9c; }
+    .copy {
+      position: absolute;
+      top: 0.45rem;
+      right: 0.45rem;
+      font: 600 0.62rem var(--mono);
+      color: #e6e8e3;
+      background: rgba(255, 255, 255, 0.1);
+      border: 0;
+      border-radius: 4px;
+      padding: 0.3rem 0.5rem;
+      cursor: pointer;
+    }
+    .copy:hover { background: rgba(255, 255, 255, 0.18); }
+
+    .table-wrap { overflow-x: auto; margin-top: 1rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card); }
+    .table-wrap table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    .table-wrap th, .table-wrap td { text-align: left; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .table-wrap th { font: 600 0.64rem var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); }
+    .table-wrap tbody tr:last-child td { border-bottom: 0; }
+    .table-wrap td code { font-family: var(--mono); font-size: 0.78rem; color: var(--blue); white-space: nowrap; }
+    .muted { color: var(--text-dim); }
+
+    .quick { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; }
+    @media (max-width: 860px) { .quick { grid-template-columns: 1fr; } }
+    .quick h3 { font-size: 0.9rem; font-weight: 500; margin-bottom: 0.5rem; }
+
+    /* contributing */
+    .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; }
+    @media (max-width: 860px) { .steps { grid-template-columns: 1fr; } }
+    .step { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; display: grid; gap: 0.55rem; align-content: start; min-width: 0; }
+    .step .n { font: 600 0.66rem var(--mono); color: var(--green); letter-spacing: 0.08em; text-transform: uppercase; }
+    .step h3 { font-size: 0.95rem; font-weight: 500; }
+    .step p { font-size: 0.85rem; color: var(--text-muted); line-height: 1.65; }
+    .step p code { font-family: var(--mono); font-size: 0.76rem; color: var(--blue); }
+    .step .code { font-size: 0.74rem; padding-right: 1rem; }
+    .links { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1rem; }
+
+    /* cite */
+    .cite { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 1.2rem; align-items: start; }
+    @media (max-width: 860px) { .cite { grid-template-columns: 1fr; } }
+    .cite p { color: var(--text-muted); font-size: 0.9rem; line-height: 1.7; }
+    .cite p + p { margin-top: 0.6rem; }
+    .cite p code { font-family: var(--mono); font-size: 0.78rem; color: var(--blue); }
+
+    footer .footer-links { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
+  </style>
 </head>
 <body>
 
   <header>
     <div class="header-left">
       <img src="logo.jpg" alt="TerraTexture" />
-      <span class="header-wordmark">docs<span>/</span>api</span>
+      <span class="header-wordmark">docs<span>/</span>overview</span>
     </div>
     <nav class="header-nav" aria-label="Docs sections">
       <a href="index.html" aria-current="page">Overview</a>
@@ -382,13 +510,116 @@
   </header>
 
   <div class="hero">
-    <div class="hero-eyebrow">API Reference</div>
+    <div class="hero-eyebrow">Documentation</div>
     <h1>Terra<em>Texture</em></h1>
-    <p>DEM curvature analysis and soft-light / luminosity-blended shaded relief visualization &mdash; open-source elevation data via public STAC catalogs (ArcticDEM, REMA, OpenTopography), fused Rust kernels for the elementwise blend math, and a zero-dependency numpy/scipy core.</p>
+    <p class="pitch">Curvature-driven shaded relief that brings out the texture of terrain.</p>
+    <p>A Python toolkit that joins open elevation data, found through STAC catalogs, with basemap tiles and imagery to make relief that shows shape, not just height. Its heavy maths runs in an optional Rust core.</p>
+    <div class="badges">
+      <span class="badge">v{{VERSION}}</span>
+      <span class="badge">{{PYTHON_REQUIRES}}</span>
+      <span class="badge">MIT licence</span>
+      <span class="badge">Rust core (optional)</span>
+    </div>
+    <div class="hero-actions">
+      <a class="btn primary" href="#install">Install</a>
+      <a class="btn" href="#quickstart">Quickstart</a>
+      <a class="btn" href="https://github.com/H4rdy12/TerraTexture" target="_blank" rel="noopener">GitHub &#8599;</a>
+    </div>
   </div>
 
   <main>
-    <div class="section-label">Package</div>
+
+    <!-- ===== What it is ===== -->
+    <section class="lp-section" id="about">
+      <div class="section-label">What it is</div>
+      <div class="about">
+        <div class="about-text">
+          <p>TerraTexture turns a digital elevation model into relief imagery that shows <em>shape</em>, not just height. It computes terrain derivatives (slope, profile and plan curvature, hillshade) and combines them with soft-light and luminosity blend modes, so ridges, gullies, moraines and breaks of slope stand out far more clearly than in a plain hillshade.</p>
+          <p>It grew out of a plotting tool I built during my PhD. Working with DEMs in polar regions, it seemed a shame not to use them to show the texture of the surfaces they describe: default basemaps hide much of the real topography, especially over ice, where the imagery is often near-uniform white. Rather than burning imagery onto a hillshade, TerraTexture blends the basemap with a composite of curvature, hillshade and elevation, so sharp, high-relief features come out bright and smooth surfaces fall darker.</p>
+          <p>The aim is to connect open elevation data with basemap imagery. TerraTexture finds and reads DEMs through STAC catalogs (OpenTopography, the Polar Geospatial Center&rsquo;s ArcticDEM and REMA, national lidar archives, or your own catalog), reads only the area you ask for from cloud-optimised files, and drapes the relief over web basemap tiles via contextily or over your own satellite imagery. Only openly licensed or free-to-use elevation data is supported, and every credit is carried through to the map.</p>
+          <p>The project is also an exploration of Rust for geospatial Python. Polar mosaics at 10 m span millions of square kilometres, so curvature, hillshade and blending run in a Rust core (PyO3 and maturin) that releases Python&rsquo;s GIL and uses every CPU core, with a pure numpy/scipy fallback when it isn&rsquo;t built.</p>
+        </div>
+        <div class="features">
+          <div class="feature">
+            <h3>Curvature relief</h3>
+            <p>Profile &times; plan curvature and hillshade (Zevenbergen &amp; Thorne, 1987), blended with Photoshop-style soft light and luminosity.</p>
+          </div>
+          <div class="feature">
+            <h3>Open elevation meets imagery</h3>
+            <p>OpenTopography, ArcticDEM and REMA, and seven national lidar archives, draped over web basemap tiles (including open ones such as OpenTopoMap) or your own imagery. Credits are written into every file and drawn on every map.</p>
+          </div>
+          <div class="feature">
+            <h3>Built on STAC</h3>
+            <p>Searches dynamic STAC APIs, crawls static catalogs, and validates your own local STAC of DEMs, reading only the windows it needs from cloud-optimised GeoTIFFs.</p>
+          </div>
+          <div class="feature">
+            <h3>Exploring Rust</h3>
+            <p>Optional Rust kernels for curvature, hillshade and blending, exposed to Python with PyO3, with lazy imports so <code>import TerraTexture</code> stays light.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Install ===== -->
+    <section class="lp-section" id="install">
+      <div class="section-label">Install</div>
+      <div class="panel">
+        <div class="tabbar" role="tablist" aria-label="Install method">
+          <button type="button" role="tab" aria-selected="true" aria-controls="t-git" id="tab-git">pip (from GitHub)</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="t-uv" id="tab-uv">uv (from source)</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="t-pypi" id="tab-pypi">PyPI</button>
+        </div>
+        <div class="tabpane" role="tabpanel" id="t-git" aria-labelledby="tab-git">
+          <pre class="code"><span class="c"># core, plus web basemaps (what most people want)</span>
+pip install <span class="k">"TerraTexture[basemap] @ git+https://github.com/H4rdy12/TerraTexture"</span><button class="copy" type="button">Copy</button></pre>
+          <p class="note-line">Add more extras in the brackets, e.g. <code>[basemap,lidar]</code>.</p>
+        </div>
+        <div class="tabpane" role="tabpanel" id="t-uv" aria-labelledby="tab-uv" hidden>
+          <pre class="code">git clone https://github.com/H4rdy12/TerraTexture.git
+cd TerraTexture
+uv sync --extra basemap --extra lidar     <span class="c"># pick the extras you need</span>
+uv run python examples/quickstart.py<button class="copy" type="button">Copy</button></pre>
+          <p class="note-line">Needed for the <code>rust</code> extra, which builds the Rust core locally.</p>
+        </div>
+        <div class="tabpane" role="tabpanel" id="t-pypi" aria-labelledby="tab-pypi" hidden>
+          <p class="soon">Coming soon. Once TerraTexture is published to PyPI this becomes <code>pip install "terratexture[basemap]"</code>.</p>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Extra</th><th>Adds</th><th>For</th></tr></thead>
+          <tbody>
+{{EXTRAS_ROWS}}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ===== Quickstart ===== -->
+    <section class="lp-section" id="quickstart">
+      <div class="section-label">Quickstart</div>
+      <div class="quick">
+        <div>
+          <h3>Python</h3>
+          <pre class="code"><span class="k">from</span> TerraTexture.io <span class="k">import</span> load_dem
+<span class="k">from</span> TerraTexture.plotting <span class="k">import</span> plot_dem_curvature_softlight
+
+dem, cellsize = load_dem(None)  <span class="c"># synthetic demo DEM</span>
+fig, axes, results = plot_dem_curvature_softlight(dem, cellsize=cellsize)<button class="copy" type="button">Copy</button></pre>
+        </div>
+        <div>
+          <h3>Command line</h3>
+          <pre class="code">terratexture curvature                        <span class="c"># demo DEM</span>
+terratexture ot fetch SRTM_GL1 -121.8 36.5 -121.6 36.7 \
+    --target-crs EPSG:32610 --out srtm.tif     <span class="c"># Monterey Bay</span>
+terratexture basemap srtm.tif --out relief.png<button class="copy" type="button">Copy</button></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Explore ===== -->
+    <div class="section-label">API reference</div>
 
     <div class="cards">
 
@@ -432,7 +663,6 @@
           </svg>
         </span>
       </a>
- 
     </div>
 
     <div class="section-label">Examples &amp; data</div>
@@ -459,18 +689,110 @@
           <span class="card-arrow">&#8599;</span>
         </div>
         <h2>Datasets</h2>
-        <span class="card-version">252 open &amp; free-to-use elevation datasets &middot; lidar, polar mosaics, OpenTopography</span>
+        <span class="card-version">{{DATASET_COUNT}} open &amp; free-to-use elevation datasets &middot; lidar, polar mosaics, OpenTopography</span>
         <p>Every elevation source TerraTexture can load: national lidar archives (Scotland, England, the Netherlands, Switzerland, New Zealand, the USA), the ArcticDEM and REMA mosaics, and the 242 open or free-to-use OpenTopography datasets, searchable by name, type (DSM / DTM) and licence, with the call that loads each.</p>
         <div class="card-footer">Browse datasets</div>
       </a>
-
     </div>
+
+    <!-- ===== Contributing ===== -->
+    <section class="lp-section" id="contributing">
+      <div class="section-label">Contributing</div>
+      <p class="intro">TerraTexture is early-stage, so issues and pull requests are welcome, from bug reports to new data sources. For anything bigger than a fix, open an issue first so we can agree on the approach.</p>
+      <div class="steps">
+        <div class="step">
+          <span class="n">Set up</span>
+          <h3>Clone and sync</h3>
+          <pre class="code">git clone https://github.com/H4rdy12/TerraTexture.git
+cd TerraTexture
+uv sync --group dev --extra raster</pre>
+        </div>
+        <div class="step">
+          <span class="n">Change</span>
+          <h3>Branch, change, test</h3>
+          <pre class="code">git checkout -b fix/my-change
+uv run pytest
+uv run flake8 src tests examples</pre>
+        </div>
+        <div class="step">
+          <span class="n">Share</span>
+          <h3>Open a pull request</h3>
+          <p>One focused change per PR. CI runs the tests, lint and Rust checks, and a review is needed before merging into <code>main</code>.</p>
+        </div>
+      </div>
+      <div class="links">
+        <a class="btn" href="https://github.com/H4rdy12/TerraTexture/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing guide &#8599;</a>
+        <a class="btn" href="https://github.com/H4rdy12/TerraTexture/issues" target="_blank" rel="noopener">Issues &#8599;</a>
+      </div>
+    </section>
+
+    <!-- ===== Cite ===== -->
+    <section class="lp-section" id="cite">
+      <div class="section-label">Cite</div>
+      <div class="cite">
+        <div>
+          <p>If TerraTexture helps your research or maps, please cite it. The repository&rsquo;s <code>CITATION.cff</code> also gives GitHub&rsquo;s &ldquo;Cite this repository&rdquo; button.</p>
+          <p>The elevation data you load has its own licence and citation requirements; the <a href="datasets.html">Datasets</a> page lists them for every source.</p>
+        </div>
+        <div class="panel">
+          <div class="tabbar" role="tablist" aria-label="Citation format">
+            <button type="button" role="tab" aria-selected="true" aria-controls="c-apa" id="tab-apa">APA</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="c-bib" id="tab-bib">BibTeX</button>
+          </div>
+          <div class="tabpane" role="tabpanel" id="c-apa" aria-labelledby="tab-apa">
+            <pre class="code wrap">{{CITATION_APA}}<button class="copy" type="button">Copy</button></pre>
+          </div>
+          <div class="tabpane" role="tabpanel" id="c-bib" aria-labelledby="tab-bib" hidden>
+            <pre class="code">{{CITATION_BIBTEX}}<button class="copy" type="button">Copy</button></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
   </main>
 
   <footer>
-    <span>Generated with <a href="https://pdoc.dev" target="_blank">pdoc</a></span>
-    <span>{{BUILD_DATE}}</span>
+    <span class="footer-links">
+      <span>MIT licence &middot; data licences belong to each provider</span>
+      <a href="https://github.com/H4rdy12/TerraTexture" target="_blank" rel="noopener">GitHub</a>
+    </span>
+    <span>Generated with <a href="https://pdoc.dev" target="_blank">pdoc</a> &middot; {{BUILD_DATE}}</span>
   </footer>
+
+  <script>
+    // Tabs: each .tabbar switches the panes named in its buttons' aria-controls.
+    document.querySelectorAll(".tabbar").forEach(function (bar) {
+      var buttons = bar.querySelectorAll("button[role=tab]");
+      buttons.forEach(function (b) {
+        b.addEventListener("click", function () {
+          buttons.forEach(function (o) {
+            var on = o === b;
+            o.setAttribute("aria-selected", String(on));
+            document.getElementById(o.getAttribute("aria-controls")).hidden = !on;
+          });
+        });
+      });
+    });
+    // Copy buttons: the code block's text without the button label.
+    document.querySelectorAll(".copy").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var pre = btn.parentElement.cloneNode(true);
+        pre.querySelectorAll(".copy").forEach(function (c) { c.remove(); });
+        var text = pre.textContent.replace(/\s+$/, "");
+        function done(label) { btn.textContent = label; setTimeout(function () { btn.textContent = "Copy"; }, 1500); }
+        function fallback() {
+          var r = document.createRange(); r.selectNodeContents(btn.parentElement);
+          var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+          done("Selected");
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { done("Copied"); }, fallback);
+        } else {
+          fallback();
+        }
+      });
+    });
+  </script>
 
 </body>
 </html>
