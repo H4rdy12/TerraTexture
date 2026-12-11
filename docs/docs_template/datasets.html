@@ -161,6 +161,37 @@
     }
 
     .note code { font-family: var(--mono); font-size: 0.78rem; color: var(--blue); }
+    /* ---- pagination ---- */
+    .table-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.6rem 1rem;
+      margin-bottom: 0.75rem;
+      scroll-margin-top: 80px;
+    }
+    .table-head .count { margin-bottom: 0; }
+    .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+    .pager:empty { display: none; }
+    .pager-bottom { justify-content: center; margin-top: 1rem; }
+    .pager button {
+      font: 600 0.72rem var(--mono);
+      font-variant-numeric: tabular-nums;
+      min-width: 2rem;
+      height: 2rem;
+      padding: 0 0.55rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--blue);
+      cursor: pointer;
+    }
+    .pager button:hover:not([disabled]) { border-color: var(--border-hover); background: var(--bg-hover); }
+    .pager button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .pager button[aria-current="page"] { background: var(--blue); border-color: var(--blue); color: #fff; cursor: default; }
+    .pager button[disabled] { opacity: 0.4; cursor: default; }
+    .pager .gap { font: 600 0.72rem var(--mono); color: var(--text-dim); padding: 0 0.2rem; }
   </style>
 </head>
 <body>
@@ -217,7 +248,10 @@
       <div class="chip-group" id="groups" aria-label="Filter by source"></div>
       <div class="chip-group" id="types" aria-label="Filter by type"></div>
     </div>
-    <div class="count" id="count" aria-live="polite"></div>
+    <div class="table-head">
+      <div class="count" id="count" aria-live="polite"></div>
+      <nav class="pager" aria-label="Table pages, top"></nav>
+    </div>
 
     <div class="table-wrap">
       <table>
@@ -238,6 +272,7 @@
         <tbody id="rows"></tbody>
       </table>
     </div>
+    <nav class="pager pager-bottom" aria-label="Table pages, bottom"></nav>
 
     <p class="note">Types: <strong>DSM</strong> surface models keep buildings, trees and ice; <strong>DTM</strong> bare-earth models remove them; <strong>DEM</strong> is a product the publisher doesn't classify either way. Suppliers and their roles come from each catalogue&rsquo;s own provider records. Where TerraTexture applies a licence the catalogue doesn&rsquo;t state, the Licence column shows both. Resolutions are read from each product's own header (ground metres at the dataset's centre for lon/lat data); a blank means the product publishes no VRT to read it from. Rebuild this page's data with <code>uv run python docs/build_datasets.py</code>.</p>
     <p class="note"><strong>Credits travel with the data.</strong> Every DEM TerraTexture writes (<code>terratexture ot fetch</code>, <code>fetch_lidar_dsm(out_tif=...)</code>) is tagged with its licence and required credit, and <code>plot_dem_basemap_luminosity_relief</code> draws that credit on the map next to the basemap&rsquo;s. Copernicus data carries its required notice verbatim; AW3D30 is credited &copy;JAXA under JAXA&rsquo;s terms. This page is a record of how TerraTexture classifies each licence, not legal advice: check each dataset&rsquo;s own licence and citation before publishing.</p>
@@ -304,7 +339,8 @@
       });
 
       // ---- detailed table ----
-      var state = { q: '', group: null, type: null, status: null, key: null, dir: 1 };
+      var PAGE_SIZE = 25;
+      var state = { q: '', group: null, type: null, status: null, key: null, dir: 1, page: 1 };
       var tbody = document.getElementById('rows');
 
       function chips(el, values, field, labels) {
@@ -316,6 +352,7 @@
           b.addEventListener('click', function () {
             state[field] = v === 'All' ? null : v;
             el.querySelectorAll('.filter').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+            state.page = 1;
             render();
           });
           el.appendChild(b);
@@ -350,7 +387,13 @@
             return (x < y ? -1 : x > y ? 1 : 0) * state.dir;
           });
         }
-        tbody.innerHTML = shown.map(function (r) {
+        var total = shown.length;
+        var pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+        state.page = Math.min(Math.max(1, state.page), pages);
+        var first = (state.page - 1) * PAGE_SIZE;
+        var pageRows = shown.slice(first, first + PAGE_SIZE);
+
+        tbody.innerHTML = pageRows.map(function (r) {
           var res = r.res_m == null ? '<span class="muted">&ndash;</span>'
             : (r.res_m < 10 ? r.res_m.toFixed(r.res_m < 1 ? 2 : 1) : Math.round(r.res_m)) + ' m';
           var title = r.link ? '<a href="' + esc(r.link) + '" target="_blank" rel="noopener">' + esc(r.title) + '</a>' : esc(r.title);
@@ -375,10 +418,63 @@
             '<td>' + call + '</td>' +
             '</tr>';
         }).join('');
-        document.getElementById('count').textContent = shown.length + ' of ' + rows.length + ' datasets';
+        var filtered = total < rows.length ? ' (filtered from ' + rows.length + ')' : '';
+        document.getElementById('count').textContent = total
+          ? 'Showing ' + (first + 1) + '\u2013' + (first + pageRows.length) + ' of ' + total + ' datasets' + filtered
+          : 'No datasets match these filters';
+        renderPagers(pages);
       }
 
-      document.getElementById('q').addEventListener('input', function (e) { state.q = e.target.value; render(); });
+      // Page numbers: always the first and last, the current page and its
+      // neighbours, with an ellipsis for each gap (1 ... 4 5 6 ... 12).
+      function pageList(pages, current) {
+        var keep = [1, pages, current - 1, current, current + 1].filter(function (n) { return n >= 1 && n <= pages; });
+        keep = keep.filter(function (n, i) { return keep.indexOf(n) === i; }).sort(function (a, b) { return a - b; });
+        var out = [];
+        keep.forEach(function (n, i) {
+          if (i && n - keep[i - 1] > 1) out.push(n - keep[i - 1] === 2 ? n - 1 : null);
+          out.push(n);
+        });
+        return out;
+      }
+
+      function renderPagers(pages) {
+        document.querySelectorAll('.pager').forEach(function (nav) {
+          nav.innerHTML = '';
+          if (pages <= 1) return;
+          var bottom = nav.classList.contains('pager-bottom');
+          function button(label, page, opts) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = label;
+            if (opts && opts.aria) b.setAttribute('aria-label', opts.aria);
+            if (page === state.page && !(opts && opts.step)) b.setAttribute('aria-current', 'page');
+            if (opts && opts.disabled) b.disabled = true;
+            b.addEventListener('click', function () {
+              if (page === state.page) return;
+              state.page = page;
+              render();
+              // From the bottom pager, go back up to the top of the table.
+              if (bottom) document.querySelector('.table-head').scrollIntoView({ block: 'start' });
+            });
+            nav.appendChild(b);
+          }
+          button('\u2039 Prev', state.page - 1, { step: true, disabled: state.page === 1, aria: 'Previous page' });
+          pageList(pages, state.page).forEach(function (n) {
+            if (n === null) {
+              var gap = document.createElement('span');
+              gap.className = 'gap';
+              gap.textContent = '\u2026';
+              nav.appendChild(gap);
+            } else {
+              button(String(n), n, { aria: 'Page ' + n });
+            }
+          });
+          button('Next \u203a', state.page + 1, { step: true, disabled: state.page === pages, aria: 'Next page' });
+        });
+      }
+
+      document.getElementById('q').addEventListener('input', function (e) { state.q = e.target.value; state.page = 1; render(); });
       document.querySelectorAll('th[data-key] button').forEach(function (b) {
         b.addEventListener('click', function () {
           var th = b.parentNode, key = th.getAttribute('data-key');
@@ -386,6 +482,7 @@
           state.key = key;
           document.querySelectorAll('th[data-key]').forEach(function (x) { x.removeAttribute('aria-sort'); });
           th.setAttribute('aria-sort', state.dir > 0 ? 'ascending' : 'descending');
+          state.page = 1;
           render();
         });
       });
