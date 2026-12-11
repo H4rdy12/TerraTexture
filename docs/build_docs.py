@@ -176,6 +176,108 @@ def example_thumbs_html(payload: list[dict], limit: int = 6) -> str:
     return '<div class="card-thumbs">' + "".join(imgs) + "</div>" if imgs else ""
 
 
+# ---------------------------------------------------------------------------
+# Landing page content generated from the repo, so it can't drift
+# ---------------------------------------------------------------------------
+
+def _first_sentence(text: str) -> str:
+    """First sentence of a comment, keeping "e.g." intact."""
+    protected = text.replace("e.g.", "e\u2024g\u2024")
+    head = re.split(r"\.\s+", protected, maxsplit=1)[0].rstrip(".")
+    return head.replace("e\u2024g\u2024", "e.g.")
+
+
+def extras_rows_html(pyproject: Path = REPO_ROOT / "pyproject.toml") -> str:
+    """
+    Table rows for the landing page's install extras, from pyproject.toml.
+
+    Each extra's packages come from [project.optional-dependencies]; its
+    description is the comment block directly above it. The first row is
+    the core install ([project] dependencies).
+    """
+    import tomllib
+
+    text = pyproject.read_text(encoding="utf-8")
+    project = tomllib.loads(text)["project"]
+
+    def deps(names: list[str]) -> str:
+        return ", ".join(re.split(r"[<>=!~; ]", d, maxsplit=1)[0] for d in names)
+
+    # Comment block immediately above each `name = [` line in the extras table.
+    section = text.split("[project.optional-dependencies]", 1)[1].split("\n[", 1)[0]
+    notes: dict[str, str] = {}
+    comment: list[str] = []
+    for line in section.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            comment.append(stripped.lstrip("# ").strip())
+        elif re.match(r"^[A-Za-z0-9_-]+\s*=", stripped):
+            name = stripped.split("=", 1)[0].strip()
+            notes[name] = _first_sentence(" ".join(comment)) if comment else ""
+            comment = []
+        elif not stripped:
+            comment = []
+
+    rows = [
+        '<tr><td><span class="muted">(core)</span></td>'
+        f"<td>{html_lib.escape(deps(project.get('dependencies', [])))}</td>"
+        "<td>Curvature, hillshade, blending and plots on arrays or the built-in demo DEM</td></tr>"
+    ]
+    for name, packages in project.get("optional-dependencies", {}).items():
+        rows.append(
+            f"<tr><td><code>{html_lib.escape(name)}</code></td>"
+            f"<td>{html_lib.escape(deps(packages))}</td>"
+            f"<td>{re.sub(r'`([^`]+)`', r'<code>\1</code>', html_lib.escape(notes.get(name, '')))}</td></tr>"
+        )
+    return "\n".join(rows)
+
+
+def python_requires(pyproject: Path = REPO_ROOT / "pyproject.toml") -> str:
+    """``requires-python`` as shown on the page, e.g. ``"Python ≥ 3.11"``."""
+    import tomllib
+
+    spec = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"].get("requires-python", "")
+    return "Python " + spec.replace(">=", "\u2265 ") if spec else "Python 3"
+
+
+def citation(cff: Path = REPO_ROOT / "CITATION.cff", version: str | None = None) -> dict[str, str]:
+    """
+    APA and BibTeX strings from CITATION.cff (read with simple patterns, so
+    building the docs needs no YAML library). ``version`` overrides the
+    file's, so the citation always matches the package being documented.
+    """
+    text = cff.read_text(encoding="utf-8")
+
+    def field(key: str) -> str:
+        m = re.search(rf'^{key}:\s*"?([^"\n]+)"?\s*$', text, re.M)
+        return m.group(1).strip() if m else ""
+
+    families = re.findall(r'family-names:\s*"?([^"\n]+)"?', text)
+    givens = re.findall(r'given-names:\s*"?([^"\n]+)"?', text)
+    title, url, license_ = field("title"), field("repository-code"), field("license")
+    cff_version = field("version")
+    version = version or cff_version
+    if cff_version and version != cff_version:
+        print(f"Note: CITATION.cff says version {cff_version} but the package is {version}; update CITATION.cff.")
+    year = field("date-released")[:4] or str(datetime.date.today().year)
+
+    apa_authors = ", ".join(f"{f}, {g[0]}." for f, g in zip(families, givens))
+    bib_authors = " and ".join(f"{f}, {g}" for f, g in zip(families, givens))
+    key = f"{families[0].lower() if families else 'anon'}_{title.lower()}_{year}"
+    apa = f"{apa_authors} ({year}). {title} (Version {version}) [Computer software]. {url}"
+    bibtex = (
+        f"@software{{{key},\n"
+        f"  author  = {{{bib_authors}}},\n"
+        f"  title   = {{{title}}},\n"
+        f"  version = {{{version}}},\n"
+        f"  year    = {{{year}}},\n"
+        f"  url     = {{{url}}},\n"
+        f"  license = {{{license_}}}\n"
+        "}"
+    )
+    return {"apa": apa, "bibtex": bibtex}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build TerraTexture's docs site.")
     parser.add_argument(
@@ -238,6 +340,15 @@ def main():
     placeholders["{{EXAMPLES_JSON}}"] = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     placeholders["{{EXAMPLE_THUMBS}}"] = example_thumbs_html(payload)
     placeholders["{{EXAMPLE_COUNT}}"] = str(len(payload))
+
+    # -- landing page: extras table, citation, counts --
+    datasets = json.loads((TEMPLATE_DIR / "datasets.json").read_text(encoding="utf-8"))
+    placeholders["{{DATASET_COUNT}}"] = str(sum(1 for d in datasets if d.get("status") != "blocked"))
+    placeholders["{{EXTRAS_ROWS}}"] = extras_rows_html()
+    placeholders["{{PYTHON_REQUIRES}}"] = html_lib.escape(python_requires())
+    cite = citation(version=placeholders["{{VERSION}}"])
+    placeholders["{{CITATION_APA}}"] = html_lib.escape(cite["apa"])
+    placeholders["{{CITATION_BIBTEX}}"] = html_lib.escape(cite["bibtex"])
     print(f"Examples: {sum(s['rendered'] for s in payload)} of {len(payload)} scenes have images")
 
     pages = [

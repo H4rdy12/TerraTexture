@@ -79,8 +79,8 @@ Rust toolchain to work on anything outside `rust/`.
 
 ## Pull requests
 
-- CI (`.github/workflows/ci.yml`) runs build, lint, and test jobs across
-  Python 3.10–3.12 plus the Rust checks. All must pass (`all-checks`) —
+- CI (`.github/workflows/checks.yml`) runs build, lint, and test jobs across
+  Python 3.11–3.14 plus the Rust checks. All must pass (`all-checks`) —
   see the job list in the README's CI/CD section if you want the
   breakdown.
 - At least one approving review is required before merging, and
