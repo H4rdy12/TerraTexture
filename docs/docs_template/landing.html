@@ -491,6 +491,56 @@
     .cite p code { font-family: var(--mono); font-size: 0.78rem; color: var(--blue); }
 
     footer .footer-links { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
+    .feature a { color: var(--blue); font-weight: 500; }
+
+    /* ---- Rust core: benchmarks ----
+       Numbers come from benchmarks/results.json (written by the benchmark
+       scripts with --json) and the parallel threshold from rust/src/common.rs;
+       build_docs.py inlines both. The charts follow the design of the
+       project page at h4rdy12.github.io/projects/terratexture.html. */
+    .rust h2 { font-size: 1.5rem; font-weight: 500; letter-spacing: -0.01em; margin-bottom: 0.5rem; text-wrap: balance; }
+    .rust .intro { color: var(--text-muted); max-width: 70ch; line-height: 1.75; margin-bottom: 1.4rem; }
+    .how { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.8rem; margin-bottom: 1.8rem; }
+    @media (max-width: 1000px) { .how { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { .how { grid-template-columns: 1fr; } }
+    .how div { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.05rem; }
+    .how h3 { font-size: 0.95rem; font-weight: 500; margin-bottom: 0.35rem; }
+    .how p { font-size: 0.86rem; color: var(--text-muted); line-height: 1.65; }
+    .how code { font-family: var(--mono); font-size: 0.76rem; color: var(--blue); }
+    .charts { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1rem; margin-bottom: 1rem; }
+    @media (max-width: 900px) { .charts { grid-template-columns: 1fr; } }
+    .chart-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 1.1rem 1.2rem 1rem; min-width: 0; }
+    .ttc { --c1: #2a78d6; --c2: #eb6834; --c3: #1baf7a; --c4: #eda100; --c5: #e87ba4;
+           --ink: #1d2327; --ink2: #5f6b73; --grid: rgba(29, 35, 39, 0.12); --tip: #fff;
+           position: relative; color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .ttc h4 { margin: 0 0 0.15rem; font-size: 1rem; font-weight: 600; }
+    .ttc .ttc-sub { margin: 0 0 0.5rem; font-size: 0.85em; color: var(--ink2); }
+    .ttc svg { display: block; width: 100%; overflow: visible; font-family: inherit; }
+    .ttc .ttc-tip { position: absolute; pointer-events: none; background: #fff; color: #1f1f1d; border: 1px solid var(--grid);
+                    border-radius: 6px; padding: 6px 8px; font: 12px/1.45 system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.15);
+                    opacity: 0; transition: opacity .1s; white-space: nowrap; z-index: 2; }
+    .ttc .ttc-tip b { font-weight: 600; }
+    .ttc .ttc-sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+    .ttc .ttc-legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.8em; color: var(--ink2); margin: 0.35rem 0 0; }
+    .bench-wrap { overflow-x: auto; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 0.6rem; }
+    .bench { --c1: #2a78d6; --c2: #eb6834; --c3: #1baf7a; --c4: #eda100; --c5: #e87ba4;
+             width: 100%; border-collapse: collapse; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+    .bench caption { caption-side: top; text-align: left; font-weight: 500; padding: 0.85rem 1rem 0.3rem; }
+    .bench th, .bench td { padding: 0.55rem 1rem; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+    .bench th:first-child, .bench td:first-child { text-align: left; }
+    .bench th { font: 600 0.64rem var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); }
+    .bench tfoot td { font-weight: 500; border-bottom: 0; border-top: 2px solid var(--border); }
+    .bench .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
+    .bench .gain { color: var(--green); font-weight: 500; }
+    .bench .flat { color: var(--text-dim); }
+    .method { font-size: 0.8rem; color: var(--text-muted); max-width: 80ch; line-height: 1.6; margin-bottom: 1.4rem;
+              background: rgba(238, 240, 237, 0.85); border-radius: 6px; padding: 0.4rem 0.6rem; }
+    .method code { font-family: var(--mono); font-size: 0.74rem; color: var(--blue); }
+    .lessons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; }
+    @media (max-width: 900px) { .lessons { grid-template-columns: 1fr; } }
+    .lessons div { border-top: 2px solid var(--border); padding-top: 0.75rem; }
+    .lessons h3 { font-size: 0.92rem; font-weight: 500; margin-bottom: 0.3rem; }
+    .lessons p { font-size: 0.86rem; color: var(--text-muted); line-height: 1.65; }
   </style>
 </head>
 <body>
@@ -554,7 +604,7 @@
           </div>
           <div class="feature">
             <h3>Exploring Rust</h3>
-            <p>Optional Rust kernels for curvature, hillshade and blending, exposed to Python with PyO3, with lazy imports so <code>import TerraTexture</code> stays light.</p>
+            <p>Optional Rust kernels for curvature, hillshade and blending, exposed to Python with PyO3, with lazy imports so <code>import TerraTexture</code> stays light. <a href="#rust">See the benchmarks &darr;</a></p>
           </div>
         </div>
       </div>
@@ -695,6 +745,75 @@ terratexture basemap srtm.tif --out relief.png<button class="copy" type="button"
       </a>
     </div>
 
+    <!-- ===== Rust core: benchmarks ===== -->
+    <section class="lp-section rust" id="rust">
+      <div class="section-label">Rust core</div>
+      <h2>Why Rust: speed and memory</h2>
+      <p class="intro">At 2&ndash;10 m resolution, a 50 &times; 50 km area is 25 to 625 million pixels, roughly 100 MB to 2.5 GB per float32 array. NumPy evaluates a formula one operation at a time and makes a full-size temporary array at each step, so a single blend can briefly hold several copies of an already huge array. The five hot paths are rewritten in Rust as optional, fused kernels.</p>
+
+      <div class="how">
+        <div>
+          <h3>Fused kernels</h3>
+          <p>Each kernel does the whole calculation for a pixel in one pass and writes into a single output buffer that&rsquo;s allocated once and handed straight back to NumPy. No temporaries, no copies.</p>
+        </div>
+        <div>
+          <h3>Parallel with Rayon</h3>
+          <p>Above {{PARALLEL_THRESHOLD}} pixels ({{PARALLEL_SIDE}} &times; {{PARALLEL_SIDE}}), rows are split across every CPU core with Rayon. Smaller arrays run serially, because starting threads would cost more than it saves. The threshold is provisional and still to be tuned per kernel.</p>
+        </div>
+        <div>
+          <h3>Releases the GIL</h3>
+          <p>Every kernel runs inside PyO3&rsquo;s <code>py.detach</code>, so Python&rsquo;s GIL is released while Rust works. Other Python threads, such as tile downloads, keep running alongside it.</p>
+        </div>
+        <div>
+          <h3>Optional by design</h3>
+          <p>Without the <code>rust</code> extra, TerraTexture falls back to NumPy and SciPy with the same results. Each kernel is a pure-Rust function behind a thin PyO3 layer, so it&rsquo;s tested and benchmarked with <code>cargo</code> alone.</p>
+        </div>
+      </div>
+
+      <div id="bench-results">
+        <div class="charts">
+          <div class="chart-card">
+            <div class="ttc" id="ttc-speed">
+              <h4>Speed-up over NumPy by array size</h4>
+              <p class="ttc-sub">Square arrays, <span data-bench="smallest"></span> to <span data-bench="largest"></span> pixels. Hover or tap for values.</p>
+              <div class="ttc-plot"></div>
+              <div class="ttc-legend"></div>
+              <div class="ttc-tip"></div>
+            </div>
+          </div>
+          <div class="chart-card">
+            <div class="ttc" id="ttc-mem">
+              <h4>Peak memory at <span data-bench="largest"></span> pixels</h4>
+              <p class="ttc-sub">Hollow ring = NumPy, filled dot = Rust. Shorter is better.</p>
+              <div class="ttc-plot"></div>
+              <div class="ttc-tip"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bench-wrap">
+          <table class="bench" id="bench-table"></table>
+        </div>
+        <p class="method" id="bench-method"></p>
+
+        <div class="lessons">
+          <div>
+            <h3>Removing temporaries mattered most</h3>
+            <p>The luminosity blend converts between colour spaces in many small steps, each a full-size NumPy array. One fused pass made it <span data-bench="luminosity_blend.speedup"></span> faster and cut peak memory from <span data-bench="luminosity_blend.np_mb"></span> to <span data-bench="luminosity_blend.rs_mb"></span>.</p>
+          </div>
+          <div>
+            <h3>Curvature is memory-bound</h3>
+            <p>It reads a 3 &times; 3 window around every pixel, so memory bandwidth, not arithmetic, sets the pace, and NumPy&rsquo;s version already runs in optimised C. Only <span data-bench="curvatures.speedup"></span> faster, with little memory saved (<span data-bench="curvatures.np_mb"></span> &rarr; <span data-bench="curvatures.rs_mb"></span>), it points to processing in tiles next, not more threads.</p>
+          </div>
+          <div>
+            <h3>Parallelism has a price</h3>
+            <p>Kernels go parallel at <span data-bench="parsize"></span>. The luminosity blend gained at once (<span data-bench="luminosity_blend.speedup.par"></span>), but the soft-light blend dipped to <span data-bench="soft_light.speedup.par"></span> before recovering to <span data-bench="soft_light.speedup.next"></span> at <span data-bench="nextsize"></span>. One threshold doesn&rsquo;t suit every kernel.</p>
+          </div>
+        </div>
+      </div>
+      <p class="method" id="bench-missing" hidden>Benchmark results haven&rsquo;t been generated for this build. Run the scripts in <code>benchmarks/</code> with <code>--json benchmarks/results.json</code>.</p>
+    </section>
+
     <!-- ===== Contributing ===== -->
     <section class="lp-section" id="contributing">
       <div class="section-label">Contributing</div>
@@ -792,6 +911,164 @@ uv run flake8 src tests examples</pre>
         }
       });
     });
+  </script>
+
+  <script id="bench-data" type="application/json">{{BENCHMARKS_JSON}}</script>
+  <script>
+  // Rust core benchmarks: charts, table and figures from benchmarks/results.json.
+  (function () {
+    var data = JSON.parse(document.getElementById("bench-data").textContent || "null");
+    var ORDER = ["luminosity_blend", "soft_light", "hillshade", "stretch_std", "curvatures"];
+    var COLOURS = { luminosity_blend: "--c1", soft_light: "--c2", hillshade: "--c3", stretch_std: "--c4", curvatures: "--c5" };
+    var THRESHOLD = {{PARALLEL_THRESHOLD_RAW}};
+    if (!data || !data.kernels) {
+      document.getElementById("bench-results").hidden = true;
+      document.getElementById("bench-missing").hidden = false;
+      return;
+    }
+
+    // ---- shape the data: kernels with complete numpy + rust rows ----
+    var K = ORDER.filter(function (k) { return data.kernels[k]; }).map(function (k) {
+      var rows = data.kernels[k].results.filter(function (r) { return r.numpy_ms != null && r.rust_ms != null; });
+      return { id: k, n: data.kernels[k].label, c: COLOURS[k], rows: rows, iterations: data.kernels[k].iterations };
+    }).filter(function (k) { return k.rows.length; });
+    if (!K.length) { document.getElementById("bench-results").hidden = true; document.getElementById("bench-missing").hidden = false; return; }
+    var sizes = K[0].rows.map(function (r) { return r.size; });
+    K = K.filter(function (k) { return k.rows.length === sizes.length; });
+    K.forEach(function (k) {
+      k.sp = k.rows.map(function (r) { return r.numpy_ms / r.rust_ms; });
+      var last = k.rows[k.rows.length - 1];
+      k.big = last;
+      k.np = last.numpy_peak_mb;
+      k.rs = last.rust_peak_mb;
+    });
+    var N = sizes.length - 1, big = sizes[N];
+    var parIndex = sizes.findIndex(function (s) { return s * s >= THRESHOLD; });
+
+    function fmtX(v) { return v >= 10 ? Math.round(v) + "×" : v.toFixed(1).replace(/\.0$/, "") + "×"; }
+    function fmtMs(v) { return v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + " s" : (v >= 10 ? Math.round(v).toLocaleString("en-GB") : v.toFixed(1)) + " ms"; }
+    function fmtMB(v) { return v >= 1000 ? (v / 1024).toFixed(2) + " GB" : Math.round(v) + " MB"; }
+    function px(n) { return n + " × " + n; }
+
+    // ---- small figures used in the text ----
+    document.querySelectorAll("[data-bench]").forEach(function (el) {
+      var key = el.getAttribute("data-bench");
+      if (key === "largest") el.textContent = px(big);
+      else if (key === "smallest") el.textContent = px(sizes[0]);
+      else if (key === "parsize") el.textContent = parIndex >= 0 ? px(sizes[parIndex]) : "";
+      else if (key === "nextsize") el.textContent = parIndex >= 0 && parIndex < N ? px(sizes[parIndex + 1]) : "";
+      else {
+        var parts = key.split(".");  // kernel.metric[.index]
+        var k = K.filter(function (x) { return x.id === parts[0]; })[0];
+        if (!k) return;
+        var i = parts[2] === "par" ? parIndex : parts[2] === "next" ? parIndex + 1 : N;
+        var v = { speedup: k.sp[i], np_mb: k.np, rs_mb: k.rs }[parts[1]];
+        el.textContent = parts[1] === "speedup" ? fmtX(v) : fmtMB(v);
+      }
+    });
+
+    // ---- table at the largest size ----
+    var tNp = 0, tRs = 0;
+    var body = K.slice().sort(function (a, b) { return b.sp[N] - a.sp[N]; }).map(function (k) {
+      tNp += k.big.numpy_ms; tRs += k.big.rust_ms;
+      var memLess = k.rs < k.np * 0.97;
+      return "<tr><td><span class=\"sw\" style=\"background:var(" + k.c + ")\"></span>" + k.n + "</td><td>" + fmtMs(k.big.numpy_ms) +
+        "</td><td>" + fmtMs(k.big.rust_ms) + "</td><td class=\"gain\">" + fmtX(k.sp[N]) + "</td><td" + (memLess ? "" : " class=\"flat\"") + ">" +
+        fmtMB(k.np) + " → " + fmtMB(k.rs) + "</td></tr>";
+    }).join("");
+    var tableEl = document.getElementById("bench-table");
+    tableEl.innerHTML = "<caption>" + px(big) + " pixels (" + (big * big / 1e6).toFixed(1) + " million)</caption>" +
+      "<thead><tr><th>Kernel</th><th>NumPy</th><th>Rust</th><th>Speed-up</th><th>Peak memory, NumPy → Rust</th></tr></thead>" +
+      "<tbody>" + body + "</tbody><tfoot><tr><td>All " + K.length + " kernels</td><td>" + fmtMs(tNp) + "</td><td>" + fmtMs(tRs) +
+      "</td><td class=\"gain\">" + fmtX(tNp / tRs) + "</td><td></td></tr></tfoot>";
+
+    // ---- method note ----
+    var m = data.machine || {}, scripts = {};
+    Object.keys(data.kernels).forEach(function (k) { scripts[data.kernels[k].script] = 1; });
+    document.getElementById("bench-method").innerHTML =
+      "Measured with " + Object.keys(scripts).sort().map(function (s) { return "<code>benchmarks/" + s + "</code>"; }).join(", ") +
+      " (median of " + K[0].iterations + " runs after a warm-up). Each size, backend and kernel runs in its own fresh process, so peak memory is that run&rsquo;s peak resident set size, including a baseline of about 30&ndash;60 MB for the Python interpreter. " +
+      "Machine: " + (m.description || "not recorded") + (m.os ? ", " + m.os : "") + (m.python ? ", Python " + m.python : "") + ". Updated " + (data.updated || "") + ".";
+
+    // ---- charts (design from h4rdy12.github.io/projects/terratexture.html) ----
+    var NS = "http://www.w3.org/2000/svg";
+    function el(t, a, p) { var e = document.createElementNS(NS, t); for (var k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
+    function txt(p, x, y, s, a) { var t = el("text", Object.assign({ x: x, y: y, fill: "var(--ink2)", "font-size": 11 }, a || {}), p); t.textContent = s; return t; }
+    function col(box, v) { return getComputedStyle(box).getPropertyValue(v).trim(); }
+    function tipAt(box, tip, html, x, y) { tip.innerHTML = html; tip.style.opacity = 1; var w = tip.offsetWidth, W = box.clientWidth; tip.style.left = Math.max(0, Math.min(W - w, x + 12)) + "px"; tip.style.top = (y - 10) + "px"; }
+    function niceMax(v, step) { return Math.max(step, Math.ceil(v / step) * step); }
+
+    function speed() {
+      var box = document.getElementById("ttc-speed"), plot = box.querySelector(".ttc-plot"), tip = box.querySelector(".ttc-tip");
+      var W = plot.clientWidth, H = W < 480 ? 240 : 290, m = { l: 34, r: W < 480 ? 92 : 128, t: 10, b: 34 };
+      var pw = W - m.l - m.r, ph = H - m.t - m.b;
+      var peak = Math.max.apply(null, K.map(function (k) { return Math.max.apply(null, k.sp); }));
+      var step = peak > 40 ? 10 : peak > 20 ? 5 : 2, yMax = niceMax(peak * 1.05, step);
+      plot.innerHTML = "";
+      var s = el("svg", { viewBox: "0 0 " + W + " " + H, height: H, role: "img", "aria-label": "Line chart of Rust speed-up over NumPy for each kernel across array sizes" }, plot);
+      var X = function (i) { return m.l + i / N * pw; }, Y = function (v) { return m.t + ph - v / yMax * ph; };
+      for (var v = 0; v <= yMax + 1e-9; v += step) { el("line", { x1: m.l, x2: m.l + pw, y1: Y(v), y2: Y(v), stroke: "var(--grid)" }, s); txt(s, m.l - 6, Y(v) + 4, v + "×", { "text-anchor": "end" }); }
+      sizes.forEach(function (sz, i) { if (W < 480 && i % 2 && i !== N) return; txt(s, X(i), m.t + ph + 16, sz, { "text-anchor": "middle" }); });
+      txt(s, m.l + pw / 2, H - 2, "Pixels per side (log scale)", { "text-anchor": "middle" });
+      if (parIndex > 0) {
+        var tx = X(parIndex);
+        el("line", { x1: tx, x2: tx, y1: m.t, y2: m.t + ph, stroke: "var(--ink2)", "stroke-dasharray": "3 3", "stroke-width": 1 }, s);
+        txt(s, tx + 5, m.t + 11, "Rust goes parallel", { "font-size": 10.5 });
+      }
+      var ends = [];
+      K.forEach(function (k) {
+        var c = col(box, k.c);
+        el("path", { d: k.sp.map(function (v, i) { return (i ? "L" : "M") + X(i) + "," + Y(v); }).join(""), fill: "none", stroke: c, "stroke-width": 2, "stroke-linejoin": "round" }, s);
+        k.sp.forEach(function (v, i) { el("circle", { cx: X(i), cy: Y(v), r: 3.5, fill: c, stroke: "var(--tip)", "stroke-width": 1.5 }, s); });
+        ends.push({ k: k, y: Y(k.sp[N]) });
+      });
+      ends.sort(function (a, b) { return a.y - b.y; });
+      for (var i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 13) ends[i].y = ends[i - 1].y + 13;
+      ends.forEach(function (e) { txt(s, m.l + pw + 8, e.y + 4, (W < 480 ? e.k.n.split(" ")[0] : e.k.n) + " " + fmtX(e.k.sp[N]), { fill: "var(--ink)" }); });
+      var cross = el("line", { y1: m.t, y2: m.t + ph, stroke: "var(--ink2)", "stroke-width": 1, opacity: 0 }, s);
+      var hit = el("rect", { x: m.l - 10, y: m.t, width: pw + 20, height: ph, fill: "transparent" }, s);
+      function move(e) {
+        var r = s.getBoundingClientRect(), i = Math.max(0, Math.min(N, Math.round((e.clientX - r.left - m.l) / pw * N)));
+        cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i)); cross.setAttribute("opacity", 0.5);
+        var rows = K.slice().sort(function (a, b) { return b.sp[i] - a.sp[i]; }).map(function (k) { return '<span class="ttc-sw" style="background:' + col(box, k.c) + '"></span>' + k.n + " <b>" + k.sp[i].toFixed(1) + "×</b>"; }).join("<br>");
+        tipAt(box, tip, "<b>" + px(sizes[i]) + "</b><br>" + rows, X(i), e.clientY - box.getBoundingClientRect().top - 60);
+      }
+      function out() { cross.setAttribute("opacity", 0); tip.style.opacity = 0; }
+      hit.addEventListener("pointermove", move); hit.addEventListener("pointerdown", move); hit.addEventListener("pointerleave", out);
+      box.querySelector(".ttc-legend").innerHTML = K.map(function (k) { return '<span><span class="ttc-sw" style="background:' + col(box, k.c) + '"></span>' + k.n + "</span>"; }).join("");
+    }
+
+    function mem() {
+      var box = document.getElementById("ttc-mem"), plot = box.querySelector(".ttc-plot"), tip = box.querySelector(".ttc-tip");
+      var rows = K.slice().sort(function (a, b) { return b.np - a.np; });
+      var top = Math.max.apply(null, K.map(function (k) { return Math.max(k.np, k.rs); }));
+      var xMax = niceMax(top * 1.05, 500), ticks = [];
+      for (var t = 0; t <= xMax; t += 500) ticks.push(t);
+      var W = plot.clientWidth, lab = W < 420 ? 78 : 120, m = { l: lab, r: 16, t: 6, b: 30 }, rh = 34, H = m.t + m.b + rows.length * rh, pw = W - m.l - m.r;
+      plot.innerHTML = "";
+      var s = el("svg", { viewBox: "0 0 " + W + " " + H, height: H, role: "img", "aria-label": "Peak memory for NumPy versus Rust for each kernel at the largest array size" }, plot);
+      var X = function (v) { return m.l + v / xMax * pw; };
+      ticks.forEach(function (v) { el("line", { x1: X(v), x2: X(v), y1: m.t, y2: H - m.b, stroke: "var(--grid)" }, s); txt(s, X(v), H - m.b + 15, v === 0 ? "0" : (v / 1000) + " GB", { "text-anchor": "middle" }); });
+      rows.forEach(function (k, i) {
+        var y = m.t + i * rh + rh / 2, c = col(box, k.c);
+        txt(s, m.l - 8, y + 4, W < 420 ? k.n.split(" ")[0] : k.n, { "text-anchor": "end", fill: "var(--ink)" });
+        el("line", { x1: X(k.np), x2: X(k.rs), y1: y, y2: y, stroke: c, "stroke-width": 2, opacity: 0.55 }, s);
+        el("circle", { cx: X(k.np), cy: y, r: 5, fill: "var(--tip)", stroke: c, "stroke-width": 2 }, s);
+        el("circle", { cx: X(k.rs), cy: y, r: 5.5, fill: c, stroke: "var(--tip)", "stroke-width": 1.5 }, s);
+        var hit = el("rect", { x: 0, y: y - rh / 2, width: W, height: rh, fill: "transparent" }, s);
+        function show() {
+          var pct = Math.round((k.rs - k.np) / k.np * 100);
+          tipAt(box, tip, '<span class="ttc-sw" style="background:' + c + '"></span><b>' + k.n + "</b><br>NumPy " + Math.round(k.np) + " MB<br>Rust " + Math.round(k.rs) + " MB <b>(" + (pct > 0 ? "+" : "") + pct + "%)</b>", X(Math.max(k.np, k.rs)), y - 20);
+        }
+        hit.addEventListener("pointermove", show); hit.addEventListener("pointerdown", show); hit.addEventListener("pointerleave", function () { tip.style.opacity = 0; });
+      });
+    }
+
+    function draw() { speed(); mem(); }
+    draw();
+    var timer;
+    window.addEventListener("resize", function () { clearTimeout(timer); timer = setTimeout(draw, 120); });
+  })();
   </script>
 
 </body>
