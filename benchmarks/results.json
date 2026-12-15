@@ -1,0 +1,326 @@
+{
+ "machine": {
+  "description": "MacBook Pro, 1.4 GHz Quad-Core Intel Core i5, 8 GB 2133 MHz LPDDR3",
+  "os": "Darwin 24.6.0 (x86_64)",
+  "python": "3.12.14",
+  "logical_cpus": 8
+ },
+ "updated": "2026-12-15",
+ "kernels": {
+  "soft_light": {
+   "label": "Soft-light blend",
+   "script": "benchmark_blend.py",
+   "iterations": 10,
+   "results": [
+    {
+     "size": 16,
+     "numpy_ms": 0.027,
+     "rust_ms": 0.001,
+     "numpy_peak_mb": 35.312,
+     "rust_peak_mb": 35.57
+    },
+    {
+     "size": 64,
+     "numpy_ms": 0.051,
+     "rust_ms": 0.004,
+     "numpy_peak_mb": 35.43,
+     "rust_peak_mb": 35.531
+    },
+    {
+     "size": 128,
+     "numpy_ms": 0.133,
+     "rust_ms": 0.016,
+     "numpy_peak_mb": 35.594,
+     "rust_peak_mb": 35.363
+    },
+    {
+     "size": 256,
+     "numpy_ms": 0.418,
+     "rust_ms": 0.112,
+     "numpy_peak_mb": 37.773,
+     "rust_peak_mb": 36.922
+    },
+    {
+     "size": 512,
+     "numpy_ms": 3.249,
+     "rust_ms": 0.257,
+     "numpy_peak_mb": 42.68,
+     "rust_peak_mb": 38.93
+    },
+    {
+     "size": 1024,
+     "numpy_ms": 14.019,
+     "rust_ms": 1.275,
+     "numpy_peak_mb": 72.348,
+     "rust_peak_mb": 55.836
+    },
+    {
+     "size": 2048,
+     "numpy_ms": 67.522,
+     "rust_ms": 3.83,
+     "numpy_peak_mb": 183.34,
+     "rust_peak_mb": 115.801
+    },
+    {
+     "size": 4096,
+     "numpy_ms": 349.292,
+     "rust_ms": 21.818,
+     "numpy_peak_mb": 627.484,
+     "rust_peak_mb": 356.062
+    }
+   ]
+  },
+  "luminosity_blend": {
+   "label": "Luminosity blend",
+   "script": "benchmark_blend.py",
+   "iterations": 10,
+   "results": [
+    {
+     "size": 16,
+     "numpy_ms": 0.095,
+     "rust_ms": 0.004,
+     "numpy_peak_mb": 35.215,
+     "rust_peak_mb": 35.547
+    },
+    {
+     "size": 64,
+     "numpy_ms": 0.661,
+     "rust_ms": 0.064,
+     "numpy_peak_mb": 35.559,
+     "rust_peak_mb": 35.457
+    },
+    {
+     "size": 128,
+     "numpy_ms": 2.429,
+     "rust_ms": 0.262,
+     "numpy_peak_mb": 36.387,
+     "rust_peak_mb": 35.691
+    },
+    {
+     "size": 256,
+     "numpy_ms": 10.65,
+     "rust_ms": 0.306,
+     "numpy_peak_mb": 40.691,
+     "rust_peak_mb": 37.887
+    },
+    {
+     "size": 512,
+     "numpy_ms": 42.887,
+     "rust_ms": 1.583,
+     "numpy_peak_mb": 60.766,
+     "rust_peak_mb": 48.801
+    },
+    {
+     "size": 1024,
+     "numpy_ms": 186.563,
+     "rust_ms": 5.785,
+     "numpy_peak_mb": 144.559,
+     "rust_peak_mb": 95.945
+    },
+    {
+     "size": 2048,
+     "numpy_ms": 903.334,
+     "rust_ms": 24.916,
+     "numpy_peak_mb": 471.453,
+     "rust_peak_mb": 275.711
+    },
+    {
+     "size": 4096,
+     "numpy_ms": 5005.195,
+     "rust_ms": 106.231,
+     "numpy_peak_mb": 1246.027,
+     "rust_peak_mb": 611.969
+    }
+   ]
+  },
+  "curvatures": {
+   "label": "Curvature",
+   "script": "benchmark_derivatives.py",
+   "iterations": 10,
+   "results": [
+    {
+     "size": 16,
+     "numpy_ms": 0.474,
+     "rust_ms": 0.017,
+     "numpy_peak_mb": 64.258,
+     "rust_peak_mb": 64.199
+    },
+    {
+     "size": 64,
+     "numpy_ms": 0.382,
+     "rust_ms": 0.196,
+     "numpy_peak_mb": 64.273,
+     "rust_peak_mb": 64.262
+    },
+    {
+     "size": 128,
+     "numpy_ms": 0.95,
+     "rust_ms": 0.946,
+     "numpy_peak_mb": 64.207,
+     "rust_peak_mb": 63.973
+    },
+    {
+     "size": 256,
+     "numpy_ms": 2.995,
+     "rust_ms": 1.251,
+     "numpy_peak_mb": 68.578,
+     "rust_peak_mb": 67.852
+    },
+    {
+     "size": 512,
+     "numpy_ms": 19.601,
+     "rust_ms": 6.652,
+     "numpy_peak_mb": 81.75,
+     "rust_peak_mb": 77.066
+    },
+    {
+     "size": 1024,
+     "numpy_ms": 66.98,
+     "rust_ms": 21.448,
+     "numpy_peak_mb": 148.246,
+     "rust_peak_mb": 131.938
+    },
+    {
+     "size": 2048,
+     "numpy_ms": 438.735,
+     "rust_ms": 85.119,
+     "numpy_peak_mb": 418.656,
+     "rust_peak_mb": 335.918
+    },
+    {
+     "size": 4096,
+     "numpy_ms": 1381.478,
+     "rust_ms": 331.031,
+     "numpy_peak_mb": 1047.051,
+     "rust_peak_mb": 895.859
+    }
+   ]
+  },
+  "hillshade": {
+   "label": "Hillshade",
+   "script": "benchmark_derivatives.py",
+   "iterations": 10,
+   "results": [
+    {
+     "size": 16,
+     "numpy_ms": 0.087,
+     "rust_ms": 0.002,
+     "numpy_peak_mb": 64.164,
+     "rust_peak_mb": 64.344
+    },
+    {
+     "size": 64,
+     "numpy_ms": 0.248,
+     "rust_ms": 0.01,
+     "numpy_peak_mb": 64.293,
+     "rust_peak_mb": 64.078
+    },
+    {
+     "size": 128,
+     "numpy_ms": 0.659,
+     "rust_ms": 0.039,
+     "numpy_peak_mb": 64.066,
+     "rust_peak_mb": 64.359
+    },
+    {
+     "size": 256,
+     "numpy_ms": 2.364,
+     "rust_ms": 0.332,
+     "numpy_peak_mb": 67.75,
+     "rust_peak_mb": 66.754
+    },
+    {
+     "size": 512,
+     "numpy_ms": 11.382,
+     "rust_ms": 1.155,
+     "numpy_peak_mb": 78.656,
+     "rust_peak_mb": 72.098
+    },
+    {
+     "size": 1024,
+     "numpy_ms": 45.005,
+     "rust_ms": 3.818,
+     "numpy_peak_mb": 137.281,
+     "rust_peak_mb": 112.07
+    },
+    {
+     "size": 2048,
+     "numpy_ms": 216.733,
+     "rust_ms": 15.875,
+     "numpy_peak_mb": 365.32,
+     "rust_peak_mb": 256.156
+    },
+    {
+     "size": 4096,
+     "numpy_ms": 843.723,
+     "rust_ms": 69.689,
+     "numpy_peak_mb": 720.117,
+     "rust_peak_mb": 576.219
+    }
+   ]
+  },
+  "stretch_std": {
+   "label": "Contrast stretch",
+   "script": "benchmark_strech.py",
+   "iterations": 10,
+   "results": [
+    {
+     "size": 16,
+     "numpy_ms": 0.07,
+     "rust_ms": 0.001,
+     "numpy_peak_mb": 64.461,
+     "rust_peak_mb": 64.602
+    },
+    {
+     "size": 64,
+     "numpy_ms": 0.092,
+     "rust_ms": 0.008,
+     "numpy_peak_mb": 64.551,
+     "rust_peak_mb": 64.105
+    },
+    {
+     "size": 128,
+     "numpy_ms": 0.152,
+     "rust_ms": 0.029,
+     "numpy_peak_mb": 64.105,
+     "rust_peak_mb": 64.246
+    },
+    {
+     "size": 256,
+     "numpy_ms": 0.384,
+     "rust_ms": 0.198,
+     "numpy_peak_mb": 64.703,
+     "rust_peak_mb": 64.621
+    },
+    {
+     "size": 512,
+     "numpy_ms": 1.675,
+     "rust_ms": 0.361,
+     "numpy_peak_mb": 66.832,
+     "rust_peak_mb": 66.055
+    },
+    {
+     "size": 1024,
+     "numpy_ms": 7.855,
+     "rust_ms": 1.559,
+     "numpy_peak_mb": 85.68,
+     "rust_peak_mb": 80.078
+    },
+    {
+     "size": 2048,
+     "numpy_ms": 33.195,
+     "rust_ms": 5.185,
+     "numpy_peak_mb": 151.676,
+     "rust_peak_mb": 128.238
+    },
+    {
+     "size": 4096,
+     "numpy_ms": 147.015,
+     "rust_ms": 20.744,
+     "numpy_peak_mb": 415.57,
+     "rust_peak_mb": 320.156
+    }
+   ]
+  }
+ }
+}

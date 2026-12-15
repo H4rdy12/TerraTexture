@@ -51,6 +51,8 @@ import sys
 import time
 from pathlib import Path
 
+from _results import ResultsFile, peak_rss_kb
+
 REPO_ROOT = Path(__file__).resolve().parent
 
 DEFAULT_SIZES = [16, 64, 128, 256, 512, 1024, 2048, 4096]
@@ -142,11 +144,11 @@ def _run_one(size, backend, func, iterations):
         call()
         times.append(time.perf_counter() - t0)
 
-    peak_rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak_kb = peak_rss_kb(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     print(json.dumps({
         "median_seconds": statistics.median(times),
         "min_seconds": min(times),
-        "peak_rss_kb": peak_rss_kb,
+        "peak_rss_kb": peak_kb,
     }))
 
 
@@ -181,6 +183,10 @@ def main():
         help="Comma-separated DEM side lengths (DEMs are size x size)",
     )
     parser.add_argument("--iterations", type=int, default=10, help="Timed iterations per measurement (after 1 warm-up)")
+    parser.add_argument("--json", metavar="PATH", help="Also merge the results into this JSON file "
+                                                       "(benchmarks/results.json feeds the docs' charts)")
+    parser.add_argument("--machine",
+                        help='Describe the machine for --json, e.g. "1.4 GHz Quad-Core Intel Core i5, 8 GB"')
     parser.add_argument("--run-one", action="store_true", help=argparse.SUPPRESS)  # internal, for subprocess mode
     parser.add_argument("--size", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--backend", type=str, help=argparse.SUPPRESS)
@@ -192,6 +198,7 @@ def main():
         return
 
     sizes = [int(s) for s in args.sizes.split(",")]
+    results = ResultsFile(args.json, "benchmark_derivatives.py", args.iterations, args.machine)
     have_rust = rust_available()
     if not have_rust:
         print("terra_texture_rs is not built -- showing numpy-only numbers.")
@@ -222,6 +229,8 @@ def main():
                 rust_ms_s, rust_mb_s = f"{rust_ms:.3f}", f"{rust_mb:.1f}"
             else:
                 rust_ms_s, rust_mb_s, speedup = "--", "--", "--"
+            results.add(func, size, np_ms, rust_ms if rust_result else None,
+                        np_mb, rust_mb if rust_result else None)
 
             # mark the first size at/above PARALLEL_THRESHOLD -- this is
             # the row where the rust kernel switches from serial to
@@ -235,6 +244,7 @@ def main():
             print(row)
         print()
 
+    results.write()
     print("PARALLEL_THRESHOLD in rust/src/lib.rs is 65,536 elements -- sizes")
     print("that straddle that (e.g. 256x256=65,536) are where the rust kernel")
     print("switches from serial to rayon-parallel; useful to see if the")

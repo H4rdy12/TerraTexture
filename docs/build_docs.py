@@ -278,6 +278,18 @@ def citation(cff: Path = REPO_ROOT / "CITATION.cff", version: str | None = None)
     return {"apa": apa, "bibtex": bibtex}
 
 
+BENCHMARK_RESULTS = REPO_ROOT / "benchmarks" / "results.json"
+
+
+def parallel_threshold(common_rs: Path = RUST_DIR / "src" / "common.rs") -> int:
+    """The Rust kernels' serial/parallel switch-over, read from the source."""
+    try:
+        m = re.search(r"PARALLEL_THRESHOLD:\s*usize\s*=\s*([0-9_]+)", common_rs.read_text(encoding="utf-8"))
+    except OSError:
+        m = None
+    return int(m.group(1).replace("_", "")) if m else 65_536
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build TerraTexture's docs site.")
     parser.add_argument(
@@ -349,6 +361,19 @@ def main():
     cite = citation(version=placeholders["{{VERSION}}"])
     placeholders["{{CITATION_APA}}"] = html_lib.escape(cite["apa"])
     placeholders["{{CITATION_BIBTEX}}"] = html_lib.escape(cite["bibtex"])
+
+    # -- landing page: Rust benchmarks (benchmarks/results.json) --
+    threshold = parallel_threshold()
+    placeholders["{{PARALLEL_THRESHOLD_RAW}}"] = str(threshold)
+    placeholders["{{PARALLEL_THRESHOLD}}"] = f"{threshold:,}"
+    placeholders["{{PARALLEL_SIDE}}"] = str(round(threshold ** 0.5))
+    if BENCHMARK_RESULTS.exists():
+        bench = BENCHMARK_RESULTS.read_text(encoding="utf-8")
+        json.loads(bench)  # fail the build on a broken file rather than ship a broken page
+    else:
+        print("No benchmarks/results.json; the landing page's benchmark charts will be hidden.")
+        bench = "null"
+    placeholders["{{BENCHMARKS_JSON}}"] = bench.replace("</", "<\\/")
     print(f"Examples: {sum(s['rendered'] for s in payload)} of {len(payload)} scenes have images")
 
     pages = [
