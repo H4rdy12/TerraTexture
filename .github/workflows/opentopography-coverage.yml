@@ -54,7 +54,7 @@ jobs:
       TERRATEXTURE_CACHE_DIR: ""   # always check the live catalog
       PYTHONUNBUFFERED: "1"        # stream per-product progress into the log
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
